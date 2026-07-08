@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sasori"
+version = "0.1.0"
+description = "Ternary K-trit-plane (TQ2P/TQ3P) quantization pipeline targeting GGUF / llama.cpp / Ollama"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy", "torch"]
+
+[project.optional-dependencies]
+gguf = ["gguf", "aenum"]
+test = ["pytest"]
+
+[project.scripts]
+sasori = "sasori.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sasori = ["k_predictor_calib.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

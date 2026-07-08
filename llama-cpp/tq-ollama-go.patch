@@ -1,0 +1,52 @@
+diff --git a/fs/ggml/ggml.go b/fs/ggml/ggml.go
+index 4b4fcb1..7511f39 100644
+--- a/fs/ggml/ggml.go
++++ b/fs/ggml/ggml.go
+@@ -428,6 +428,10 @@ func (t TensorType) BlockSize() uint64 {
+ 		return 32
+ 	case TensorTypeNVFP4:
+ 		return 64
++	case TensorTypeTQ2P:
++		return 256
++	case TensorTypeTQ3P:
++		return 256
+ 	case TensorTypeQ1_0:
+ 		return 128
+ 	default:
+@@ -507,6 +511,12 @@ func (t TensorType) TypeSize() uint64 {
+ 		return 4 + blockSize/2
+ 	case TensorTypeQ1_0:
+ 		return 2 + blockSize/8
++	case TensorTypeTQ2P:
++		// two 2-bit trit planes (blockSize/4 each) + two f16 scales
++		return blockSize/2 + 4
++	case TensorTypeTQ3P:
++		// three 2-bit trit planes (blockSize/4 each) + three f16 scales
++		return blockSize*3/4 + 6
+ 	default:
+ 		return 0
+ 	}
+diff --git a/fs/ggml/type.go b/fs/ggml/type.go
+index 0b3be4d..5fa7c88 100644
+--- a/fs/ggml/type.go
++++ b/fs/ggml/type.go
+@@ -292,6 +292,8 @@ const (
+ 	TensorTypeMXFP4
+ 	TensorTypeNVFP4
+ 	TensorTypeQ1_0
++	TensorTypeTQ2P // sasori dual-trit-plane (two trit planes + two per-block f16 scales)
++	TensorTypeTQ3P // sasori tri-trit-plane (three trit planes + three per-block f16 scales)
+ )
+ 
+ // ParseTensorType parses the provided GGUF tensor type
+@@ -420,6 +422,10 @@ func (t TensorType) String() string {
+ 		return "NVFP4"
+ 	case TensorTypeQ1_0:
+ 		return "Q1_0"
++	case TensorTypeTQ2P:
++		return "TQ2P"
++	case TensorTypeTQ3P:
++		return "TQ3P"
+ 	default:
+ 		return "unknown"
+ 	}

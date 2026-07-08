@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE="${WORKSPACE:-$HOME/ollama-build}"
+DIST="${DIST:-$HOME/ollama-tq2p}"
+FORK="$WORKSPACE/llamacpp-b9509"
+SRC="$WORKSPACE/src"
+BUILD="$SRC/build/llama-server-local"          # the Unix-Makefiles build dir (has `make` targets)
+
+cmd_apply() {
+  [ -d "$FORK/.git" ] || { echo "clone llama.cpp@b9509 into $FORK first"; exit 1; }
+  git -C "$FORK" apply --3way "$HERE/tq-llamacpp-b9509.patch"
+  git -C "$SRC"  apply --3way "$HERE/tq-ollama-go.patch"
+  echo "patches applied. NOTE: ollama's FetchContent SOURCE_DIR override skips PATCH_COMMAND,"
+  echo "so the ollama compat patches must already be in $FORK (they are, via tq-llamacpp-*.patch)."
+}
+
+cmd_rebuild() {
+  command -v make >/dev/null || { echo "need make"; exit 1; }
+  ( cd "$BUILD" && make -j"$(nproc)" )
+  echo "copying rebuilt libs -> dist ($DIST/lib/ollama)"
+  mkdir -p "$DIST/lib/ollama"
+  cp -f "$BUILD"/bin/libggml-base.so "$DIST/lib/ollama/"
+  cp -f "$BUILD"/bin/libggml-cpu-*.so "$DIST/lib/ollama/"
+  if command -v go >/dev/null; then
+    ( cd "$SRC" && GOFLAGS=-mod=mod go build -o "$DIST/bin/ollama" . )
+    echo "rebuilt Go binary -> $DIST/bin/ollama"
+  else
+    echo "go not found: reuse the existing $DIST/bin/ollama (only fs/ggml changed; safe if ids unchanged)"
+  fi
+  echo "done. restart the ollama service to pick up the new libs."
+}
+
+cmd_probe() {
+  PYBIN="${PYBIN:-python3}"
+  export PYTHONPATH="$(cd "$HERE/../src" && pwd):${PYTHONPATH:-}"
+  "$PYBIN" - <<'PY'
+import numpy as np
+from sasori.kernel_probe import KernelProbe
+from sasori.reconstruct import quantize_matrix_k
+import torch
+p = KernelProbe.autoload("haswell")
+kp = quantize_matrix_k(torch.randn(8, 1024)*0.05, 3, group=256, niter=20)
+r = p.check_kplane(kp, np.random.randn(1024).astype(np.float32))
+print("TQ3P kernel OK:", r)
+PY
+}
+
+case "${1:-}" in
+  apply)   cmd_apply ;;
+  rebuild) cmd_rebuild ;;
+  probe)   cmd_probe ;;
+  *) echo "usage: $0 {apply|rebuild|probe}"; exit 2 ;;
+esac

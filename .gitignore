@@ -1,0 +1,22 @@
+# research artifacts / experiment outputs — kept in the private monorepo, not part of the product
+bench/
+# heavy / local artifacts — never version in the public repo
+models/
+*.gguf
+*.safetensors
+*.pt
+*.ckpt
+*.tgz
+# prebuilt binaries (regenerable, large) — shipped via GitHub Releases, not git
+dist/
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.ipynb_checkpoints/
+# internal dev notes / operational logs
+diario.md
+*.driver.log

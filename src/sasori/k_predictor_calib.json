@@ -1,0 +1,38 @@
+{
+  "_status": "CALIBRATED 2026-06-28 on the scale study (mech_sqnr_validation SQNR-late activation + lmeval: gsm8k=math, arc=knowledge; n=20 model-K pairs per task). HONEST LIMITS — read before trusting a number: (1) gamma = SQNR(3)-SQNR(2) is NOT universal across models (4.8..41 dB, mean 14.9, std 9.6) -> the tool MUST and DOES re-estimate gamma per-model at runtime; the stored gamma is only a fallback. (2) the math probit fit is POOR (RMSE 0.177 ~ 18pp): math SQNR->retention is steppy/erratic (consistent with study #34 where SQNR was a binary triage signal, not a regressor). So the math K-suggestion is TRIAGE-GRADE (good ordering, imprecise value), not a precise predictor. (3) knowledge fits better (RMSE 0.077 ~ 8pp). (4) DIRECTION is validated: theta_math(5.85) >> theta_know(1.32) quantifies reasoning-specific fragility in dB. (5) code is NOT calibrated (no code SQNR/retention pair) — extrapolated. (6) r_inf=1.0 assumes dense; MoE showed a sub-100% ceiling that is NOT yet fit.",
+  "_units": "theta_db, sigma_db, gamma_db_per_plane are decibels of late-activation SQNR (last-25%-layers residual stream). r_inf is a unitless retention ceiling in (0,1].",
+  "_fit": {
+    "math": {"theta_db": 5.85, "sigma_db": 4.10, "rmse": 0.177, "n": 20},
+    "knowledge": {"theta_db": 1.32, "sigma_db": 5.30, "rmse": 0.077, "n": 20},
+    "gamma_linearity": {"mean": 14.86, "std": 9.56, "n": 12, "range": [4.83, 41.18], "verdict": "NOT universal — estimate per-model at runtime"}
+  },
+  "_ladder_2026_06_28": {
+    "what": "SQNR-late(K=2..5) ladder, math, 2 models (sqnr_kladder.jsonl). See k-predictor-math.md sec.3.",
+    "Qwen2.5-7B-Instruct_dB": {"2": 8.18, "3": 18.49, "4": 25.33, "5": 28.60},
+    "Qwen3-8B_dB": {"2": 2.67, "3": 11.50, "4": 18.72, "5": 23.28},
+    "finding_concavity": "SQNR(K) is CONCAVE, not linear: per-plane increments decay (Qwen2.5 10.31->6.84->3.27 dB; Qwen3 8.83->7.22->4.56). Mean linear-fit gamma ~6.8-6.9 dB/plane (matches Widrow p~0.45) but gamma is the FIRST-increment value (~9-10 dB), not constant. Do NOT extrapolate slope to K>=4. The eps0*p^K reconstruction model is first-order only.",
+    "finding_theta_difficulty": "theta scales with BENCHMARK DIFFICULTY, not just task type. Qwen3-8B at SQNR=11.5 dB (K3): GSM8K recovers 96% but MATH-500 only 74%; MATH-500 needs ~18.7 dB (K4) for 91%. => harder math needs ~7 dB (~1 plane) more SQNR. The gsm8k-calibrated theta_math(5.85) UNDER-predicts K for competition math; treat the suggestion as a FLOOR (+1 plane for hard math)."
+  },
+  "gamma_universal_db_per_plane": 14.86,
+  "tasks": {
+    "math": {
+      "theta_db": 5.85,
+      "sigma_db": 4.10,
+      "gamma_db_per_plane": 14.86,
+      "r_inf": 1.0
+    },
+    "knowledge": {
+      "theta_db": 1.32,
+      "sigma_db": 5.30,
+      "gamma_db_per_plane": 14.86,
+      "r_inf": 1.0
+    },
+    "code": {
+      "theta_db": 8.85,
+      "sigma_db": 4.10,
+      "gamma_db_per_plane": 14.86,
+      "r_inf": 1.0,
+      "_note": "NOT calibrated (no code SQNR/retention pair); extrapolated +3 dB above math per the study (code needs higher SQNR than math)."
+    }
+  }
+}
