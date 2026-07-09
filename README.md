@@ -152,3 +152,7 @@ python -m pytest tests -q        # CPU, no GPU, free
 
 MIT — see [`LICENSE`](LICENSE). The `llama-cpp/` kernel patches derive from llama.cpp (MIT); its
 copyright is preserved.
+
+---
+
+> **Footnote.** Tried MoE expert-offload and ternary-draft speculative decoding for low-RAM CPU inference — both negative-to-marginal (native mmap already wins; spec-decode only ~1.1–2.2×, no rescue for big dense models). Picking `K`/`g` to fit RAM is what works.
