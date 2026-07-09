@@ -7,6 +7,12 @@ import tempfile
 
 def _cmd_quantize(a: argparse.Namespace) -> int:
     from .convert import hf_to_f16_gguf, hf_to_tqkp_direct, inject_tqkp
+    from .ggml_types import BY_KG
+
+    if (a.K, a.group) not in BY_KG:
+        ks = sorted({k for k, _ in BY_KG}); gs = sorted({g for _, g in BY_KG})
+        sys.exit(f"error: no TQ{ K} P ggml type for (K={a.K}, group={a.group}). "
+                 f"Supported K={ks}, group={gs}.")
 
     src = a.input
     if os.path.isdir(src):                               
@@ -55,12 +61,18 @@ def _cmd_suggest_k(a: argparse.Namespace) -> int:
           f"(TQ2P 4.125 / TQ3P 6.1875 bpw at group=256).")
 
     print("\n  CAVEATS (this is a heuristic, not a guarantee):")
-    print("   - calibration table is PRELIMINARY (placeholder theta/sigma) unless you ran")
-    print("     scripts/calibrate_k_predictor.py on study data; calib_status:")
+    print("   - the shipped calibration is study-fit, not a universal guarantee (re-fit with")
+    print("     scripts/calibrate_k_predictor.py on your own study data); calib_status:")
     print(f"       {r['calib_status']}")
     print("   - SQNR is teacher-forced (a proxy for, not a measurement of, downstream accuracy);")
     print("   - MoE expert tensors (3-D) are NOT probed here, only the attention/MLP Linears —")
     print("     a MoE model's true error may be larger than this SQNR suggests.")
+    if r["task"] == "code":
+        print("   - task=code is NOT calibrated (no code SQNR/retention pair); the K above is")
+        print("     EXTRAPOLATED (+3 dB over math) — a rough upper guess, not a fit.")
+    elif r["task"] == "math":
+        print("   - task=math is TRIAGE-GRADE (fit RMSE ~0.18 / 18pp): good K ordering, imprecise")
+        print("     value; for competition-hard math treat the suggestion as a FLOOR (+1 plane).")
     if r["warning"]:
         print(f"\n  WARNING: {r['warning']}")
     print("\n  This only suggests K; choose it in `sasori quantize ... --K <K>`.\n")
@@ -73,8 +85,11 @@ def main(argv: list[str] | None = None) -> int:
     q = sub.add_parser("quantize", help="quantize an F16 GGUF or HF model to TQ{K}P GGUF")
     q.add_argument("input", help="path to an F16 .gguf or an HF model directory")
     q.add_argument("-o", "--output", required=True, help="destination TQ{K}P .gguf")
-    q.add_argument("--K", type=int, default=3, help="trit planes: 2=TQ2P (4.1bpw), 3=TQ3P (6.2bpw)")
-    q.add_argument("--group", type=int, default=256)
+    q.add_argument("--K", type=int, default=3, help="trit planes 1-4: 3=TQ3P (6.2bpw, safe default "
+                   "for math/code/reasoning), 2=TQ2P (4.1bpw, chat/knowledge), 1=TQ1P (2.1bpw, lossy), "
+                   "4=TQ4P (8.25bpw). All at group=256.")
+    q.add_argument("--group", type=int, default=256, help="scale group-size: 256 (xhigh, fewest "
+                   "bits) / 128 / 64 / 32 (low, finest scales, most bits). Finer g mainly helps K2.")
     q.add_argument("--niter", type=int, default=25)
     q.add_argument("--device", default=None, help="cuda|cpu (default: cuda if available)")
     q.add_argument("--llama-cpp", default=None, help="llama.cpp path (HF input: for the conversion package)")

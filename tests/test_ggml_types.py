@@ -20,14 +20,14 @@ def test_registry_self_consistent():
     assert len(ids) == len(set(ids)), "duplicate ggml ids"
     assert ids == list(range(42, 42 + len(ALL))), "sasori ids must be contiguous from 42"
     for t in ALL:
-        assert t.block_bytes() == bytes_per_block_k(t.qk, t.K)   
+        assert t.block_bytes() == bytes_per_block_k(t.qk, t.K, t.g)   
     assert TQ2P.K == 2 and TQ3P.K == 3
 
 @pytest.mark.skipif(not os.path.exists(_LLAMACPP_PATCH), reason="kernel patch not present")
 def test_c_enum_matches_registry():
     text = open(_LLAMACPP_PATCH).read()
     
-    found = dict(re.findall(r"GGML_TYPE_(TQ\dP)\s*=\s*(\d+)", text))
+    found = dict(re.findall(r"GGML_TYPE_(TQ\dP(?:_G\d+)?)\s*=\s*(\d+)", text))
     for t in ALL:
         assert t.name in found, f"{t.name} not found in C enum patch"
         assert int(found[t.name]) == t.ggml_id, (

@@ -40,26 +40,49 @@ python -m sasori quantize <hf-model-dir | model.f16.gguf> -o model.tq3p.gguf --K
 An HF directory also needs `--llama-cpp <path>` (reused for the arch + tokenizer conversion).
 A `.gguf` input skips conversion and goes straight to quantization.
 
-## `K` is the quality dial
+## `K` and `g` — the quality dials
 
-| K | type | bpw | quality |
-|---|------|-----|---------|
-| 2 | TQ2P | 4.125 | lighter; **reasoning & long-context** are the sensitive axes (scale-dependent) |
-| 3 | TQ3P | 6.1875 | **≈ full precision across capabilities** |
+**`K`** = number of trit-planes (coarse dial); **`g`** = scale group-size (fine dial — smaller `g`
+means more per-group f16 scales, hence more bits and a closer fit). Both run GPU-free:
+`--K <1..4> --group <32|64|128|256>` (default `--K 3 --group 256`). The free per-matrix
+reconstruction-gain signal flags which layers benefit most.
 
-Choose `K` by workload — it is not one-size-fits-all (see the capability table below). The free
-per-matrix reconstruction-gain signal flags which layers benefit most.
+| K | type | bpw (g=256) | when |
+|---|------|-------------|------|
+| 1 | TQ1P | 2.06 | **skip it** — one plane is too coarse for post-hoc quant; output degrades badly. Deployable, but for experiments only. |
+| 2 | TQ2P | 4.125 | edge / knowledge / chat; **collapses multi-step reasoning at g=256** (GSM8K 3–77% of FP by model scale) — finer `g` rescues it on large models (see below) |
+| 3 | TQ3P | 6.1875 | **the default and sweet spot** — ≈ full precision on reasoning, code, agentic use |
+| 4 | TQ4P | 8.25 | **saturating** — the extra plane over `K=3` gives diminishing returns (only the hardest benchmarks, e.g. competition math, still close at `K=4`). Above ~6.6 bpw an 8-bit integer quant is usually the better call; prefer `K=3` or a stronger base model. |
 
-### Use cases — which `K`
+### `g` (group-size) — mostly a `K=2` knob
 
-- **`K=2` (4.1 bpw) — edge / IoT, simple assistants.** Smallest footprint. Good for knowledge and
-  chat where multi-step reasoning and long-context retrieval aren't the job.
-- **`K=3` (6.2 bpw) — the default, and the sweet spot.** ≈ full-precision reasoning, code, and
-  agentic / tool use at a fraction of the memory — the best compression-vs-capability trade.
-- **`K=4` (~8 bpw) — saturation, research only.** If a *specific* model still falls short at `K=3`
-  (its `K=3` benchmark < ~90%), extra planes saturate toward FP. But there is **no CPU kernel for
-  K≥4 yet** (fake-quant only), and above ~6.6 bpw an 8-bit integer quant is usually the better call
-  — so in practice prefer `K=3`, or a stronger base model, over `K=4`.
+`K=3` recovers ≈FP at any `g`, so keep `g=256` there — finer `g` just adds bits. `K=2` *is* very
+g-sensitive, and finer `g` rescues it, but fully only on **large models**. Measured GSM8K retention
+(score / FP; `lm-eval` N=100 fake-quant, which the kernel reproduces **bit-exactly**, so these are the
+deployed numbers):
+
+| `K=2` GSM8K retention | g=256 (4.1 bpw) | g=64 (4.5 bpw) | g=32 (5.0 bpw) |
+|---|---|---|---|
+| Qwen3-1.7B | 3% | 4% | 19% |
+| Qwen2.5-7B | 20% | 69% | 84% |
+| Qwen3-14B | 29% | 91% | 100% |
+| Qwen3-30B-A3B | 77% | 89% | 99% |
+
+At matched bpw (`K2,g32` = 5.0 bpw vs `K3,g256` = 6.19), `K2 + fine g` **wins on ≥14B** (14B 100% vs
+83%, 30B 99% vs 94% — with fewer bits) but loses on smaller models (use `K=3` there). Cost: finer `g`
+decodes slower (more sub-scales per block). Full 5-model grid, incl. K=3/K=4, in
+[`bench/kg_sweep_analysis.md`](../bench/kg_sweep_analysis.md).
+
+### Not sure which `K`? `suggest-k`
+
+```sh
+python -m sasori suggest-k <hf-model-dir> --task math   # prints a K suggestion; does not quantize
+```
+
+Probes late-layer activation SQNR and prints a calibrated `K` guess. It is a **heuristic, not a
+guarantee** — SQNR is a proxy for (not a measurement of) downstream accuracy, the calibration is
+study-fit, MoE experts aren't probed, and it suggests `K` only (not `g`). Use it as a starting point,
+then verify on your task; when in doubt, `K=3`.
 
 ## Deploy — GPU-free CPU inference
 
@@ -80,7 +103,10 @@ reconstructed weights (keeps the quality, not the sub-4-bit size).
 
 - **Qwen3-30B-A3B (MoE) → TQ3P**, 24.4 GB, sha256-verified — runs on a **pure-CPU box at ~14 tok/s,
   no GPU**. HumanEval **0.86 ≈ FP 0.88** at `K=3`, vs **0.46** at `K=2` → `K` is the quality lever.
-- **Qwen3-1.7B on CPU**: TQ3P decode **12.6 tok/s vs F16 6.7 (~1.9×)** (fewer bytes than F16), ppl 25.3 vs 20.1.
+  This 30B line is a single pilot run (HumanEval N=50); its throughput and HumanEval numbers are a
+  demonstration, not a committed benchmark — no log is shipped for them.
+- **Qwen3-1.7B on CPU**: TQ3P decode **12.6 tok/s vs F16 6.7 (~1.9×)** (fewer bytes than F16), ppl 25.3 vs 20.1
+  (`bench/cpu_bench_qwen3-1.7b.json`).
 
 Numbers are single-run and hardware-dependent; treat them as order-of-magnitude, not benchmarks.
 
@@ -89,6 +115,8 @@ Numbers are single-run and hardware-dependent; treat them as order-of-magnitude,
 `K=3` recovers **≈ full precision across the board**; `K=2` trades footprint for **reasoning and
 long-context** — knowledge, code and instruction hold up better. Retention = score(`K`) / score(FP),
 **averaged over the k-plane study's open checkpoints**:
+
+Retention at `g=256` (the `K=2` column is what finer `g` lifts — see above):
 
 | capability | `K=2` | `K=3` |
 |---|---|---|
@@ -99,8 +127,9 @@ long-context** — knowledge, code and instruction hold up better. Retention = s
 | Competition math (MATH-500) | ≤ 31% | ≈ FP |
 | Long-context retrieval (NIAH @ 32k) | **33%** | 100% |
 
-The `K=2` drops are **dominated by small models** — models ≥14B tolerate `K=2` far better (GSM8K
-~95%). `K=3` is the no-caveat operating point. Full per-model, per-scale grid in the
+The `K=2` drops are **dominated by small models**; larger models tolerate `K=2` better and finer `g`
+closes the gap (GSM8K retention reaches ~100% on 14B/30B at `g=32` — see the K/g section). `K=3` is
+the no-caveat operating point at any `g`. Full per-model, per-scale grid in the
 [k-plane paper](https://doi.org/10.5281/zenodo.21246002).
 
 ## How it works & paper

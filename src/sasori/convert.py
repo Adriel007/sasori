@@ -21,16 +21,18 @@ def inject_tqkp(src: str, dst: str, K: int = 3, group: int = 256, niter: int = 2
     import gguf
     import torch
 
+    from .ggml_types import BY_KG
     from .gguf_writer import register_tqkp
-    from .pack import bytes_per_block_k, pack_kplane
+    from .pack import QK_SUPER, bytes_per_block_k, pack_kplane
     from .reconstruct import quantize_matrix_k
 
-    QK = group
+    g = group
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    assert QK == 256, "the TQ{K}P ggml kernel is compiled with QK=256 (tq2_0-strided, q8_K)"
+    if (K, g) not in BY_KG:                                
+        raise ValueError(f"no TQ{ K} P ggml type for (K={K}, group={g}); known: {sorted(BY_KG)}")
 
     r = gguf.GGUFReader(src)
-    tqkp = register_tqkp(K, QK)
+    tqkp = register_tqkp(K, g)
     type_id = int(tqkp)
     arch = str(bytes(r.fields["general.architecture"].parts[-1]), "utf-8")        if "general.architecture" in r.fields else "llama"
     w = gguf.GGUFWriter(dst, arch)
@@ -44,25 +46,25 @@ def inject_tqkp(src: str, dst: str, K: int = 3, group: int = 256, niter: int = 2
 
     n_q = n_copy = 0
     targets = [t for t in r.tensors if _is_target(t.name, len(list(t.shape)))]
-    bpb = bytes_per_block_k(QK, K)
+    bpb = bytes_per_block_k(QK_SUPER, K, g)
     t_quant = 0.0
     t0 = time.time()
     for t in r.tensors:
         in_dim = int(np.asarray(t.data).shape[-1])
-        if _is_target(t.name, len(list(t.shape))) and in_dim % QK == 0:
+        if _is_target(t.name, len(list(t.shape))) and in_dim % QK_SUPER == 0:
             data = np.asarray(t.data)
             ts = time.time()
             W = torch.from_numpy(data.astype(np.float32)).to(dev)
             if W.dim() == 3:
                 E, out, inn = W.shape
-                kp = quantize_matrix_k(W.reshape(E * out, inn), K, group=QK, niter=niter)
+                kp = quantize_matrix_k(W.reshape(E * out, inn), K, group=g, niter=niter)
             else:
                 out, inn = W.shape
-                kp = quantize_matrix_k(W, K, group=QK, niter=niter)
+                kp = quantize_matrix_k(W, K, group=g, niter=niter)
             if dev.startswith("cuda"):
                 torch.cuda.synchronize()
             t_quant += time.time() - ts
-            nb = inn // QK
+            nb = inn // QK_SUPER
             byte_shape = list(data.shape[:-1]) + [nb * bpb]
             raw = np.frombuffer(pack_kplane(kp), dtype=np.uint8).reshape(byte_shape)
             w.add_tensor(t.name, raw, raw_dtype=tqkp)
@@ -74,8 +76,8 @@ def inject_tqkp(src: str, dst: str, K: int = 3, group: int = 256, niter: int = 2
             n_copy += 1
 
     w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
-    print(f"TQ{K}P GGUF: {dst} | quantized {n_q}, copied {n_copy} | type id {type_id} "
-          f"| bpw {bpb*8/QK:.4f} | quant {t_quant:.1f}s wall {time.time()-t0:.1f}s", file=sys.stderr)
+    print(f"TQ{K}P GGUF (g={g}): {dst} | quantized {n_q}, copied {n_copy} | type id {type_id} "
+          f"| bpw {bpb*8/QK_SUPER:.4f} | quant {t_quant:.1f}s wall {time.time()-t0:.1f}s", file=sys.stderr)
     return dst
 
 def hf_to_f16_gguf(hf_dir: str, dst: str, llama_cpp: str) -> str:

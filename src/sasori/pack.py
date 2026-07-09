@@ -111,27 +111,33 @@ def unpack_dualplane(data: bytes, out: int, inn: int, group: int) -> DualPlane:
         group=g,
     )
 
-def bytes_per_block_k(qk: int, k: int) -> int:
-    return k * TritBlock.qs_bytes(qk) + k * 2
+QK_SUPER = 256
+
+def bytes_per_block_k(qk: int, k: int, g: int | None = None) -> int:
+    nsub = qk // g if g else 1
+    return k * TritBlock.qs_bytes(qk) + k * nsub * 2
 
 def _pack_kplane_blocks(kp: KPlane) -> bytes:
     out, inn = kp.shape
     g = kp.group
     K = kp.K
-    if inn % g != 0:
-        raise ValueError(f"in-dim {inn} not divisible by block size {g}")
-    nb = inn // g
-    n = out * nb
-    qb = TritBlock.qs_bytes(g)
-    bpb = bytes_per_block_k(g, K)
+    if QK_SUPER % g != 0:
+        raise ValueError(f"group {g} must divide the super-block {QK_SUPER}")
+    if inn % QK_SUPER != 0:
+        raise ValueError(f"in-dim {inn} not divisible by super-block {QK_SUPER}")
+    nsub = QK_SUPER // g
+    n_super = inn // QK_SUPER
+    n = out * n_super
+    qb = TritBlock.qs_bytes(QK_SUPER)
+    bpb = bytes_per_block_k(QK_SUPER, K, g)
     block = np.empty((n, bpb), dtype=np.uint8)
     for k in range(K):
-        c = kp.codes[k].cpu().numpy().reshape(n, g)
-        block[:, k * qb:(k + 1) * qb] = _pack_plane_strided(c, g)
+        c = kp.codes[k].cpu().numpy().reshape(n, QK_SUPER)
+        block[:, k * qb:(k + 1) * qb] = _pack_plane_strided(c, QK_SUPER)
     off = K * qb
     for k in range(K):
-        d = np.ascontiguousarray(kp.scales[k].cpu().to(torch.float16).numpy()).reshape(n)
-        block[:, off + k * 2:off + k * 2 + 2] = d.view(np.uint8).reshape(n, 2)
+        d = np.ascontiguousarray(kp.scales[k].cpu().to(torch.float16).numpy()).reshape(n, nsub)
+        block[:, off + k * nsub * 2:off + (k + 1) * nsub * 2] = d.view(np.uint8).reshape(n, nsub * 2)
     return block.tobytes()
 
 def pack_kplane(kp: KPlane) -> bytes:
@@ -144,19 +150,21 @@ def pack_kplane(kp: KPlane) -> bytes:
 
 def unpack_kplane(data: bytes, out: int, inn: int, group: int, k: int) -> KPlane:
     g = group
-    nb = inn // g
-    qb = TritBlock.qs_bytes(g)
-    bpb = bytes_per_block_k(g, k)
-    n = out * nb
+    nsub = QK_SUPER // g
+    n_super = inn // QK_SUPER
+    qb = TritBlock.qs_bytes(QK_SUPER)
+    bpb = bytes_per_block_k(QK_SUPER, k, g)
+    n = out * n_super
     arr = np.frombuffer(data, dtype=np.uint8).reshape(n, bpb)
     codes = [
-        torch.from_numpy(_unpack_plane_strided(arr[:, i * qb:(i + 1) * qb], g).reshape(out, inn))
+        torch.from_numpy(_unpack_plane_strided(arr[:, i * qb:(i + 1) * qb], QK_SUPER).reshape(out, inn))
         for i in range(k)
     ]
     off = k * qb
     scales = []
     for i in range(k):
-        d = np.ascontiguousarray(arr[:, off + i * 2:off + i * 2 + 2]).view(np.float16).reshape(out, nb)
+        d = np.ascontiguousarray(
+            arr[:, off + i * nsub * 2:off + (i + 1) * nsub * 2]).view(np.float16).reshape(out, n_super * nsub)
         scales.append(torch.from_numpy(d.astype(np.float32)))
     return KPlane(codes=codes, scales=scales, group=g)
 

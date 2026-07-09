@@ -20,10 +20,10 @@ _DEFAULT_GLOBS = tuple(
 class _GgmlInitParams(ctypes.Structure):
     _fields_ = [("mem_size", ctypes.c_size_t), ("mem_buffer", ctypes.c_void_p), ("no_alloc", ctypes.c_bool)]
 
-_VD_SIG = ctypes.CFUNCTYPE(
-    None, ctypes.c_int, ctypes.POINTER(ctypes.c_float), ctypes.c_size_t,
+_VD_ARGTYPES = [
+    ctypes.c_int, ctypes.POINTER(ctypes.c_float), ctypes.c_size_t,
     ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
-)
+]
 
 class KernelProbe:
 
@@ -51,15 +51,20 @@ class KernelProbe:
             raise FileNotFoundError("libggml-base.so not found; pass paths explicitly")
         cpu = os.path.join(os.path.dirname(base), f"libggml-cpu-{cpu_variant}.so")
         if not os.path.exists(cpu):
-            cands = glob.glob(os.path.join(os.path.dirname(base), "libggml-cpu-*.so"))
+
+            cands = (glob.glob(os.path.join(os.path.dirname(base), "libggml-cpu-*.so"))
+                     or glob.glob(os.path.join(os.path.dirname(base), "libggml-cpu*.so")))
             if not cands:
-                raise FileNotFoundError("no libggml-cpu-*.so beside libggml-base.so")
+                raise FileNotFoundError("no libggml-cpu*.so beside libggml-base.so")
             cpu = cands[0]
         return cls(base, cpu)
 
-    def _q8(self, y: np.ndarray) -> bytes:
-        buf = ctypes.create_string_buffer(4 + len(y) + 2 * (len(y) // 16) + 64)
-        self.base.quantize_row_q8_K_ref(y.astype(np.float32).ctypes.data, buf, len(y))
+    def _q8(self, y: np.ndarray):
+
+        yf = np.ascontiguousarray(y, dtype=np.float32)
+        nb = (len(yf) + 255) // 256
+        buf = ctypes.create_string_buffer(nb * 292 + 256)
+        self.base.quantize_row_q8_K_ref(yf.ctypes.data, buf, len(yf))
         return buf
 
     def dequant(self, sym: str, packed: bytes, n: int) -> np.ndarray:
@@ -71,15 +76,18 @@ class KernelProbe:
 
     def vec_dot(self, sym: str, packed_w: bytes, q8buf, n: int, avx2: bool = True) -> float:
         name = f"ggml_vec_dot_{sym}_q8_K" + ("" if avx2 else "_generic")
-        fn = _VD_SIG(getattr(self.cpu, name))
+        fn = getattr(self.cpu, name)
+        fn.argtypes = _VD_ARGTYPES
+        fn.restype = None
+        w = ctypes.create_string_buffer(bytes(packed_w), len(packed_w))
         s = ctypes.c_float(0.0)
-        fn(n, ctypes.byref(s), 0, packed_w, 0, ctypes.cast(q8buf, ctypes.c_void_p), 0, 1)
+        fn(n, ctypes.byref(s), 0, w, 0, ctypes.cast(q8buf, ctypes.c_void_p), 0, 1)
         return s.value
 
     def check_kplane(self, kp: KPlane, activations: np.ndarray, rtol: float = 1e-4) -> dict:
-        from .ggml_types import BY_K
+        from .ggml_types import BY_KG
 
-        sym = BY_K[kp.K].name.lower()                    
+        sym = BY_KG[(kp.K, kp.group)].name.lower()       
         out, inn = kp.shape
         packed = pack_kplane(kp)
         q8 = self._q8(activations)

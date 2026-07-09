@@ -36,14 +36,17 @@ cmd_probe() {
   PYBIN="${PYBIN:-python3}"
   export PYTHONPATH="$(cd "$HERE/../src" && pwd):${PYTHONPATH:-}"
   "$PYBIN" - <<'PY'
-import numpy as np
+import numpy as np, torch
 from sasori.kernel_probe import KernelProbe
 from sasori.reconstruct import quantize_matrix_k
-import torch
+from sasori.ggml_types import ALL
+torch.manual_seed(0); np.random.seed(0)
 p = KernelProbe.autoload("haswell")
-kp = quantize_matrix_k(torch.randn(8, 1024)*0.05, 3, group=256, niter=20)
-r = p.check_kplane(kp, np.random.randn(1024).astype(np.float32))
-print("TQ3P kernel OK:", r)
+x = np.random.randn(1024).astype(np.float32)
+for t in sorted(ALL, key=lambda t: (t.K, t.g)):
+    kp = quantize_matrix_k(torch.randn(8, 1024) * 0.05, t.K, group=t.g, niter=20)
+    r = p.check_kplane(kp, x)
+    print(f"{t.name} (K={t.K},g={t.g}) bit-exact OK: {r}")
 PY
 }
 

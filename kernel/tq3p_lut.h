@@ -1,6 +1,6 @@
 /* tq3p_lut.h — T-MAC-style lookup-table kernel for TQ{K}P weights, CPU, AVX2.
  *
- * EXPERIMENTAL fast path, gated behind the maddubs kernel (tq2p.h / the ggml TQ3P vec_dot).
+ * EXPERIMENTAL fast path, gated behind the maddubs kernel (tqkp.h / the ggml TQ{K}P vec_dot).
  * It is selected only when a `can_mul_mat`-style predicate holds AND the build/runtime flag is
  * on; otherwise the existing maddubs path runs unchanged. Standalone core (no ggml dependency),
  * validated bit-for-bit against maddubs before integration.
