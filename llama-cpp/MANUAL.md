@@ -56,9 +56,8 @@ python -m sasori quantize <14B+ model>  -o model.tq2p_g32.gguf  --K 2 --group 32
   (default 256). **K and g are the quality dials — see below.**
 - Not sure which `K`? `python -m sasori suggest-k <hf-dir> --task math` prints a calibrated (heuristic)
   `K` suggestion from activation SQNR — a starting point, not a guarantee (details in [`../README.md`](../README.md)).
-- Large / MoE models: shard across GPUs with `python scripts/inject_tqkp_mp.py model.f16.gguf
-  out.tq3p.gguf --K 3 --row-chunk 65536` (the reconstruction is layer-local and embarrassingly
-  parallel — prefer many cheap GPUs; see [`../README.md`](../README.md)).
+- Large / MoE models: the reconstruction is layer-local and embarrassingly parallel, so quantization
+  shards across many cheap GPUs (`--device cuda`; use `--niter` to trade time for fit).
 
 The output is an ordinary `.gguf` file whose target tensors are `TQ{K}P`; norms, router,
 embeddings and the head stay FP.
@@ -88,19 +87,6 @@ The kernel ships as a **self-contained patch against a pinned upstream**: llama.
 (the patch is `git diff b9509` + the few standalone stub files it needs, so it applies cleanly to
 that tag and builds with **no missing pieces** — validated from a fresh clone). It is **portable C**,
 so the standalone build is the stock llama.cpp build on every OS.
-
-### Route 0 — prebuilt binaries (Linux x86-64 / AVX2, no build)
-
-If you just want to **run** on Linux x86-64 with AVX2, skip the build entirely — ready-to-run
-binaries (self-contained, `RPATH=$ORIGIN`, no `LD_LIBRARY_PATH`) live in
-[`../dist/linux-x64-avx2/`](../dist/linux-x64-avx2/):
-
-```sh
-cd PhD/sasori/dist/linux-x64-avx2
-./llama-cli -m /path/model.tq3p.gguf -ngl 0 -t <ncores> -p "Ternary numbers use three values:"
-```
-
-(See that dir's `README.txt`. For other OSes/ISAs, build via Route A.)
 
 ### Route A — standalone llama.cpp (recommended; Linux · macOS · Windows)
 

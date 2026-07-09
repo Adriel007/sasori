@@ -70,8 +70,8 @@ deployed numbers):
 
 At matched bpw (`K2,g32` = 5.0 bpw vs `K3,g256` = 6.19), `K2 + fine g` **wins on ≥14B** (14B 100% vs
 83%, 30B 99% vs 94% — with fewer bits) but loses on smaller models (use `K=3` there). Cost: finer `g`
-decodes slower (more sub-scales per block). Full 5-model grid, incl. K=3/K=4, in
-[`bench/kg_sweep_analysis.md`](../bench/kg_sweep_analysis.md).
+decodes slower (more sub-scales per block). `K=3`/`K=4` stay ≈flat across `g` — the fine dial only
+moves `K=2`.
 
 ### Not sure which `K`? `suggest-k`
 
@@ -105,8 +105,7 @@ reconstructed weights (keeps the quality, not the sub-4-bit size).
   no GPU**. HumanEval **0.86 ≈ FP 0.88** at `K=3`, vs **0.46** at `K=2` → `K` is the quality lever.
   This 30B line is a single pilot run (HumanEval N=50); its throughput and HumanEval numbers are a
   demonstration, not a committed benchmark — no log is shipped for them.
-- **Qwen3-1.7B on CPU**: TQ3P decode **12.6 tok/s vs F16 6.7 (~1.9×)** (fewer bytes than F16), ppl 25.3 vs 20.1
-  (`bench/cpu_bench_qwen3-1.7b.json`).
+- **Qwen3-1.7B on CPU**: TQ3P decode **12.6 tok/s vs F16 6.7 (~1.9×)** (fewer bytes than F16), ppl 25.3 vs 20.1.
 
 Numbers are single-run and hardware-dependent; treat them as order-of-magnitude, not benchmarks.
 
