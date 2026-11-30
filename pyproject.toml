@@ -23,5 +23,12 @@ where = ["src"]
 [tool.setuptools.package-data]
 sasori = ["k_predictor_calib.json"]
 
+# The direct HF converter is intentionally a standalone subprocess so it can
+# control llama.cpp's conversion imports. Install its small driver pair beside
+# the package as data files; `sasori.convert` resolves this location when the
+# source-tree `scripts/` directory is not present (wheel/venv installs).
+[tool.setuptools.data-files]
+"sasori" = ["scripts/convert_direct.py", "scripts/bench_provenance.py"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

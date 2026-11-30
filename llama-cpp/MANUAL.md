@@ -1,26 +1,26 @@
 # sasori — Manual: from a model to running ternary inference
 
 This is the end-to-end user guide: **quantize** a model to the sasori ternary format, **build**
-a llama.cpp/Ollama that understands it, and **run** it. For the kernel/patch internals see
+a patched llama.cpp that understands it, and **run** it. For the kernel/patch internals see
 [`README.md`](README.md); for the quantizer internals see [`../README.md`](../README.md).
 
 The whole thing is **three steps**:
 
 ```
   (1) quantize            (2) build                          (3) run
-  HF model / F16 GGUF  ->  model.tq3p.gguf  ->  patched llama.cpp / Ollama  ->  llama-cli / Ollama
+  HF model / F16 GGUF  ->  model.tq3p.gguf  ->  patched llama.cpp  ->  llama-cli / llama-server
        (sasori, Python)        (TQ{K}P)           (the C kernel, this dir)        (CPU inference)
 ```
 
 Two facts that frame everything:
 
-- **Ternary is a CPU method.** The weights are `{-1,0,+1}` so the dot product is add/subtract, not
+- **CPU is the portable deployment path.** The weights are `{-1,0,+1}` so the CPU dot product is add/subtract, not
   multiply — a multiplication-free CPU kernel. This is the deployment *characteristic* (GPU-free,
   retrain-free), **not** a decode-speed win over 4-bit: at `g=256` decode is memory-bound, so K
   (bytes read) sets tok/s, and TQ3P (~6 bpw) is heavier than a 4-bit quant (finer `g` adds
-  sub-scale compute on top — see Step 1). There is **no
-  CUDA/Metal kernel** (a GPU multiplies 4-bit faster than it adds ternary); always run with `-ngl 0`
-  (all layers on CPU).
+  sub-scale compute on top — see Step 1). The patch also has a CUDA backend for compatible builds;
+  use `-ngl 0` for portable CPU deployment or a CUDA-enabled build for GPU/hybrid execution. Metal
+  is not validated.
 - **Stock llama.cpp / Ollama cannot load these models.** The `TQ{K}P` family are custom `ggml` types
   (ids 42–57) added by the patch in this directory. Without the patched build the GGUF is unreadable.
 
@@ -31,7 +31,7 @@ Two facts that frame everything:
 | Step | Needs |
 |------|-------|
 | 1 quantize | Python ≥3.10, `torch`; a GPU helps but CPU works for small models. The `sasori` package (`PhD/sasori`). For an HF model (not an F16 GGUF) also a llama.cpp checkout for `convert_hf_to_gguf.py`. |
-| 2 build | `git`, `cmake` ≥3.24, a C/C++ toolchain (gcc/clang on Linux·macOS, **MSVC** on Windows). For the Ollama route: `go`. |
+| 2 build | `git`, `cmake` ≥3.24, a C/C++ toolchain (gcc/clang on Linux·macOS, **MSVC** on Windows). No Ollama route is supported. |
 | 3 run | An x86-64 CPU with **AVX2** for the fast path (any CPU runs the scalar fallback). |
 
 ---
@@ -56,8 +56,8 @@ python -m sasori quantize <14B+ model>  -o model.tq2p_g32.gguf  --K 2 --group 32
   (default 256). **K and g are the quality dials — see below.**
 - Not sure which `K`? `python -m sasori suggest-k <hf-dir> --task math` prints a calibrated (heuristic)
   `K` suggestion from activation SQNR — a starting point, not a guarantee (details in [`../README.md`](../README.md)).
-- Large / MoE models: the reconstruction is layer-local and embarrassingly parallel, so quantization
-  shards across many cheap GPUs (`--device cuda`; use `--niter` to trade time for fit).
+- Large / MoE models: data-free CPU conversion can use `--workers`; CUDA conversion is intentionally
+  serialized because concurrent Torch CUDA allocation is not safe. Use `--niter` to trade time for fit.
 
 The output is an ordinary `.gguf` file whose target tensors are `TQ{K}P`; norms, router,
 embeddings and the head stay FP.
@@ -81,7 +81,7 @@ slower (per-sub-scale overhead). You tune K and g, not the kernel.
 
 ---
 
-## Step 2 — Build a llama.cpp / Ollama with the kernel
+## Step 2 — Build a patched llama.cpp
 
 The kernel ships as a **self-contained patch against a pinned upstream**: llama.cpp tag **`b9509`**
 (the patch is `git diff b9509` + the few standalone stub files it needs, so it applies cleanly to
@@ -100,20 +100,33 @@ git checkout b9509
 
 # 2. apply the sasori kernel patch
 git apply /path/to/PhD/sasori/llama-cpp/tq-llamacpp-b9509.patch
+# registers general.file_type 190..193 as TQ1P..TQ4P in loader diagnostics
+git apply /path/to/PhD/sasori/llama-cpp/tq-llamacpp-ftype.patch
 
-# 3. build (CPU-only; ternary has no GPU kernel)
-cmake -B build -DGGML_NATIVE=ON -DGGML_CUDA=OFF
-cmake --build build -j"$(nproc)" --config Release --target llama-cli llama-bench llama-server
+# 3. portable CPU build (AVX2 baseline; no host-CPU specialization or OpenMP runtime)
+/path/to/PhD/sasori/llama-cpp/build_fast.sh /path/to/patched/llama.cpp
+```
+
+For GPU or hybrid inference, use a separate CUDA build (the portable helper deliberately
+produces a CPU-only artifact):
+
+```sh
+cmake -B build-cuda -DGGML_NATIVE=ON -DGGML_CUDA=ON
+cmake --build build-cuda -j"$(nproc)" --config Release --target llama-cli llama-server
 ```
 
 **Build speed.** A full clean build is **~2 min** on a 6-core CPU (measured: `b9509` + this patch,
 `-j8`; the cost is the ~130 `src/models/*.cpp` files in `libllama`, inherent to llama.cpp). **Updating
 after a kernel tweak is ~3 s** — just **reuse the `build/` dir** (only the changed file recompiles +
 relink; measured 2.7 s for an `arch/x86/quants.c` edit). For fresh-clone speed, install **`ninja`** +
-**`ccache`** and use the helper **[`build_fast.sh`](build_fast.sh)**:
+**`ccache`**; the portable command above uses **[`build_fast.sh`](build_fast.sh)**. Its equivalent
+explicit CMake configuration is:
 
 ```sh
-./build_fast.sh /path/to/patched/llama.cpp            # ninja + ccache when present; -j$(nproc)
+cmake -B build -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON \\
+  -DGGML_OPENMP=OFF -DGGML_CUDA=OFF -DLLAMA_CURL=OFF \\
+  -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++"
+cmake --build build -j"$(nproc)" --target llama-cli llama-bench llama-server
 ```
 
 (Install once: `conda install -c conda-forge ninja ccache`, or `apt install ninja-build ccache`.)
@@ -128,28 +141,18 @@ Drop `llama-server`/`llama-bench` from `--target` if you only need `llama-cli`.
   MSVC-supported; there is **no `pdep`/BMI2 on the hot path**, so nothing OS-specific.)
 - Binaries: `build/bin/` (Linux·macOS) or `build\bin\Release\` (MSVC).
 
-### Route B — Ollama serving (Linux)
+### Ollama status
 
-To serve via Ollama you rebuild its bundled `ggml` libs and reassemble the dist. Driver script:
-
-```sh
-cd PhD/sasori/llama-cpp
-./build.sh apply      # apply both patches onto a fresh llama.cpp@b9509 + ollama checkout
-./build.sh rebuild    # build the ggml libs + copy into the dist Ollama loads
-./build.sh probe      # numerical gate: dequant + AVX2/scalar vec_dot for all TQ{K}P types vs the reference
-```
-
-Gotcha (documented in [`README.md`](README.md)): Ollama pins llama.cpp via FetchContent; the
-`-DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP=<patched-tree>` override **skips PATCH_COMMAND**, so the patched
-tree must already contain the changes (it does, via `tq-llamacpp-b9509.patch`). Set `WORKSPACE` /
-`DIST` env vars to point the script at your trees.
+Ollama support is **not a supported deployment route yet**. `tq-ollama-go.patch` covers parser/type
+metadata, but the backend kernels, clean-build assembly, and a real `ollama create/run` gate have not
+been completed. Use the standalone llama.cpp route above.
 
 ---
 
 ## Step 3 — Run & validate
 
 ```sh
-# generate (CPU; -ngl 0 keeps every layer on CPU, required for ternary)
+# generate on the portable CPU path (`-ngl 0`); a CUDA-enabled patched build may use a positive -ngl
 ./build/bin/llama-cli   -m model.tq3p.gguf -ngl 0 -t <ncores> -p "Ternary numbers use three values:"
 
 # measure decode/prefill tok/s
@@ -157,7 +160,8 @@ tree must already contain the changes (it does, via `tq-llamacpp-b9509.patch`). 
 ```
 
 - `-t <ncores>` = **physical** cores (hyperthreading hurts this kernel; e.g. `-t 6` on a 6-core CPU).
-- `-ngl 0` is mandatory — `TQ{K}P` have no GPU kernel.
+- `-ngl 0` is the portable CPU configuration. GPU/hybrid requires a patched build configured with
+  `-DGGML_CUDA=ON`; `sasori run --gpu-layers auto` refuses automatic offload without evidence of it.
 
 **Numerical gate (recommended after any build):** `./build.sh probe` checks the loaded kernel's
 dequant + AVX2/scalar `vec_dot` against the sasori Python reference in one call. It calls
@@ -192,4 +196,5 @@ dequant + AVX2/scalar `vec_dot` against the sasori Python reference in one call.
 - **Windows / macOS:** the build follows the **stock llama.cpp cmake path** and the patch is portable
   C that compiles with AVX2; it is **not yet locally CI’d on those OSes**. Expected to work; report
   back if a build flag differs.
-- **GPU (CUDA/Metal):** out of scope by design — ternary is a CPU method.
+- **GPU CUDA:** supported by the patched CUDA backend; build and benchmark it separately from the
+  portable CPU artifact. **Metal:** not validated.

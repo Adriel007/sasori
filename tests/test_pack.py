@@ -9,9 +9,10 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/src")
 from sasori.pack import (  
-    _pack_trits_2bit, _unpack_trits_2bit, bytes_per_block, pack_dualplane, unpack_dualplane,
+    _pack_trits_2bit, _unpack_trits_2bit, bytes_per_block, bytes_per_block_k, pack_dualplane,
+    pack_kplane, unpack_dualplane, unpack_kplane,
 )
-from sasori.reconstruct import DualPlane, quantize_matrix  
+from sasori.reconstruct import DualPlane, KPlane, quantize_matrix  
 
 def _llm_like(out: int, inn: int, seed: int = 0) -> torch.Tensor:
     g = torch.Generator().manual_seed(seed)
@@ -45,3 +46,43 @@ def test_pack_unpack_roundtrip(out, inn, g):
     assert torch.equal(dp2.dequantize(), ref.dequantize())
     
     assert (dp2.dequantize() - dp.dequantize()).abs().max() < 1e-3 * dp.dequantize().abs().max()
+
+def test_tq1pa_asym_roundtrip():
+    torch.manual_seed(0)
+    out, inn, g = 8, 512, 256
+    n_super = inn // 256
+    codes = torch.randint(-1, 2, (out, inn), dtype=torch.int8)            
+    scale = torch.rand(out, n_super) * 0.05 + 0.01                        
+    mu = torch.randn(out, n_super) * 0.02                                 
+    kp = KPlane(codes=[codes], scales=[scale], group=g, offsets=[mu])
+    assert kp.has_offsets
+
+    assert bytes_per_block_k(256, 1, 256, asym=True) == 68                
+    packed = pack_kplane(kp)
+    assert len(packed) == out * (inn // 256) * 68
+
+    kp2 = unpack_kplane(packed, out, inn, g, 1, asym=True)
+    assert kp2.has_offsets and kp2.K == 1
+    assert torch.equal(kp2.codes[0], codes)                              
+    
+    ref = KPlane(codes=[codes], scales=[scale.half().float()], group=g, offsets=[mu.half().float()])
+    assert torch.equal(kp2.scales[0], scale.half().float())
+    assert torch.equal(kp2.offsets[0], mu.half().float())
+    assert torch.equal(kp2.dequantize(), ref.dequantize())               
+
+def test_kplane_k1_symmetric_pack_unchanged():
+    torch.manual_seed(1)
+    out, inn, g = 8, 512, 256
+    n_super = inn // 256
+    codes = torch.randint(-1, 2, (out, inn), dtype=torch.int8)
+    scale = torch.rand(out, n_super) * 0.05 + 0.01
+    kp = KPlane(codes=[codes], scales=[scale], group=g)                   
+    assert not kp.has_offsets
+
+    packed = pack_kplane(kp)
+    assert len(packed) == out * (inn // 256) * 66                         
+    kp2 = unpack_kplane(packed, out, inn, g, 1)                           
+    assert kp2.offsets is None
+    ref = KPlane(codes=[codes], scales=[scale.half().float()], group=g)
+    assert torch.equal(kp2.codes[0], codes)
+    assert torch.equal(kp2.dequantize(), ref.dequantize())

@@ -7,7 +7,7 @@ import os
 import numpy as np
 
 from .reconstruct import KPlane
-from .pack import pack_kplane, unpack_kplane
+from .pack import pack_kplane, unpack_kplane, pack_q4k6, unpack_q4k6
 
 _DEFAULT_GLOBS = tuple(
     g for g in (
@@ -84,16 +84,27 @@ class KernelProbe:
         fn(n, ctypes.byref(s), 0, w, 0, ctypes.cast(q8buf, ctypes.c_void_p), 0, 1)
         return s.value
 
-    def check_kplane(self, kp: KPlane, activations: np.ndarray, rtol: float = 1e-4) -> dict:
-        from .ggml_types import BY_KG
+    def check_kplane(self, kp: KPlane, activations: np.ndarray, rtol: float = 1e-4,
+                     scale_fmt: str = "f16") -> dict:
+        from .ggml_types import BY_KG, BY_KGA, BY_KGF
 
-        sym = BY_KG[(kp.K, kp.group)].name.lower()       
         out, inn = kp.shape
-        packed = pack_kplane(kp)
+        if scale_fmt == "q4k6":
+            sym = BY_KGF[(kp.K, kp.group, "q4k6")].name.lower()       
+            packed = pack_q4k6(kp)
+            ref_deq = unpack_q4k6(packed, out, inn, kp.K, kp.group).dequantize().numpy()
+        elif scale_fmt == "asym":
+            sym = BY_KGA[(kp.K, kp.group)].name.lower()               
+            packed = pack_kplane(kp)
+            
+            ref_deq = unpack_kplane(packed, out, inn, kp.group, kp.K, asym=True).dequantize().numpy()
+        else:
+            sym = BY_KG[(kp.K, kp.group)].name.lower()                
+            packed = pack_kplane(kp)
+            
+            ref_deq = unpack_kplane(packed, out, inn, kp.group, kp.K).dequantize().numpy()
         q8 = self._q8(activations)
         W = self.dequant(sym, packed, out * inn).reshape(out, inn)
-        
-        ref_deq = unpack_kplane(packed, out, inn, kp.group, kp.K).dequantize().numpy()
         deq_err = float(np.abs(W - ref_deq).max())
         yq = self.dequant("q8_K", q8, inn)
         bpb = len(packed) // out

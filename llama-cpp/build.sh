@@ -10,25 +10,34 @@ BUILD="$SRC/build/llama-server-local"          # the Unix-Makefiles build dir (h
 
 cmd_apply() {
   [ -d "$FORK/.git" ] || { echo "clone llama.cpp@b9509 into $FORK first"; exit 1; }
-  git -C "$FORK" apply --3way "$HERE/tq-llamacpp-b9509.patch"
-  git -C "$SRC"  apply --3way "$HERE/tq-ollama-go.patch"
+  [ -d "$SRC/.git" ] || { echo "clone ollama into $SRC first"; exit 1; }
+  [ "$(git -C "$FORK" rev-parse --verify HEAD)" = "6f3a9f3dee3c27545371044a3a38005721ac8a8e" ] || {
+    echo "need pristine llama.cpp@b9509 (6f3a9f3)"; exit 1; }
+  [ "$(git -C "$SRC" rev-parse --short=7 HEAD)" = "f0078ae" ] || {
+    echo "need pristine ollama commit f0078ae"; exit 1; }
+  git -C "$FORK" diff --quiet || { echo "llama.cpp tree is dirty"; exit 1; }
+  git -C "$SRC" diff --quiet || { echo "ollama tree is dirty"; exit 1; }
+  git -C "$FORK" apply --check "$HERE/tq-llamacpp-b9509.patch"
+  git -C "$FORK" apply --check "$HERE/tq-llamacpp-ftype.patch"
+  git -C "$SRC"  apply --check "$HERE/tq-ollama-go.patch"
+  git -C "$FORK" apply "$HERE/tq-llamacpp-b9509.patch"
+  git -C "$FORK" apply "$HERE/tq-llamacpp-ftype.patch"
+  git -C "$SRC"  apply "$HERE/tq-ollama-go.patch"
   echo "patches applied. NOTE: ollama's FetchContent SOURCE_DIR override skips PATCH_COMMAND,"
   echo "so the ollama compat patches must already be in $FORK (they are, via tq-llamacpp-*.patch)."
 }
 
 cmd_rebuild() {
   command -v make >/dev/null || { echo "need make"; exit 1; }
+  [ -d "$BUILD" ] || { echo "missing configured Ollama build at $BUILD; this experimental route needs its explicit FetchContent/CMake setup"; exit 1; }
+  command -v go >/dev/null || { echo "need Go: a stock Ollama binary does not carry the patched GGUF type tables"; exit 1; }
   ( cd "$BUILD" && make -j"$(nproc)" )
   echo "copying rebuilt libs -> dist ($DIST/lib/ollama)"
-  mkdir -p "$DIST/lib/ollama"
+  mkdir -p "$DIST/lib/ollama" "$DIST/bin"
   cp -f "$BUILD"/bin/libggml-base.so "$DIST/lib/ollama/"
   cp -f "$BUILD"/bin/libggml-cpu-*.so "$DIST/lib/ollama/"
-  if command -v go >/dev/null; then
-    ( cd "$SRC" && GOFLAGS=-mod=mod go build -o "$DIST/bin/ollama" . )
-    echo "rebuilt Go binary -> $DIST/bin/ollama"
-  else
-    echo "go not found: reuse the existing $DIST/bin/ollama (only fs/ggml changed; safe if ids unchanged)"
-  fi
+  ( cd "$SRC" && GOFLAGS=-mod=mod go build -o "$DIST/bin/ollama" . )
+  echo "rebuilt Go binary -> $DIST/bin/ollama"
   echo "done. restart the ollama service to pick up the new libs."
 }
 

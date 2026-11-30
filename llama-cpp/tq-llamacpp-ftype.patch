@@ -1,0 +1,55 @@
+diff --git a/include/llama.h b/include/llama.h
+index 9f78aa9..55a61d8 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -155,6 +155,10 @@ extern "C" {
+         LLAMA_FTYPE_MOSTLY_MXFP4_MOE     = 38, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_NVFP4         = 39, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_Q1_0          = 40, // except 1d tensors
++        LLAMA_FTYPE_MOSTLY_TQ1P          = 190, // sasori ternary K=1
++        LLAMA_FTYPE_MOSTLY_TQ2P          = 191, // sasori ternary K=2
++        LLAMA_FTYPE_MOSTLY_TQ3P          = 192, // sasori ternary K=3
++        LLAMA_FTYPE_MOSTLY_TQ4P          = 193, // sasori ternary K=4
+
+         LLAMA_FTYPE_GUESSED = 1024, // not specified in the model file
+     };
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index f198dc8..b211f22 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -38,6 +38,10 @@ static std::string llama_model_ftype_name(llama_ftype ftype) {
+         case LLAMA_FTYPE_MOSTLY_F16:      return "F16";
+         case LLAMA_FTYPE_MOSTLY_BF16:     return "BF16";
+         case LLAMA_FTYPE_MOSTLY_Q1_0:     return "Q1_0";
++        case LLAMA_FTYPE_MOSTLY_TQ1P:     return "TQ1P";
++        case LLAMA_FTYPE_MOSTLY_TQ2P:     return "TQ2P";
++        case LLAMA_FTYPE_MOSTLY_TQ3P:     return "TQ3P";
++        case LLAMA_FTYPE_MOSTLY_TQ4P:     return "TQ4P";
+         case LLAMA_FTYPE_MOSTLY_Q4_0:     return "Q4_0";
+         case LLAMA_FTYPE_MOSTLY_Q4_1:     return "Q4_1";
+         case LLAMA_FTYPE_MOSTLY_Q5_0:     return "Q5_0";
+@@ -759,4 +763,24 @@ static void llama_model_loader::load_all_data(
+             case GGML_TYPE_TQ1_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ1_0;   break;
+             case GGML_TYPE_TQ2_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ2_0;   break;
++            case GGML_TYPE_TQ1P:                   ftype = LLAMA_FTYPE_MOSTLY_TQ1P;    break;
++            case GGML_TYPE_TQ1P_G32:               ftype = LLAMA_FTYPE_MOSTLY_TQ1P;    break;
++            case GGML_TYPE_TQ1P_G64:               ftype = LLAMA_FTYPE_MOSTLY_TQ1P;    break;
++            case GGML_TYPE_TQ1P_G128:              ftype = LLAMA_FTYPE_MOSTLY_TQ1P;    break;
++            case GGML_TYPE_TQ1P_Q4K6:              ftype = LLAMA_FTYPE_MOSTLY_TQ1P;    break;
++            case GGML_TYPE_TQ1PA:                  ftype = LLAMA_FTYPE_MOSTLY_TQ1P;    break;
++            case GGML_TYPE_TQ2P:                   ftype = LLAMA_FTYPE_MOSTLY_TQ2P;    break;
++            case GGML_TYPE_TQ2P_G32:               ftype = LLAMA_FTYPE_MOSTLY_TQ2P;    break;
++            case GGML_TYPE_TQ2P_G64:               ftype = LLAMA_FTYPE_MOSTLY_TQ2P;    break;
++            case GGML_TYPE_TQ2P_G128:              ftype = LLAMA_FTYPE_MOSTLY_TQ2P;    break;
++            case GGML_TYPE_TQ2P_Q4K6:              ftype = LLAMA_FTYPE_MOSTLY_TQ2P;    break;
++            case GGML_TYPE_TQ3P:                   ftype = LLAMA_FTYPE_MOSTLY_TQ3P;    break;
++            case GGML_TYPE_TQ3P_G32:               ftype = LLAMA_FTYPE_MOSTLY_TQ3P;    break;
++            case GGML_TYPE_TQ3P_G64:               ftype = LLAMA_FTYPE_MOSTLY_TQ3P;    break;
++            case GGML_TYPE_TQ3P_G128:              ftype = LLAMA_FTYPE_MOSTLY_TQ3P;    break;
++            case GGML_TYPE_TQ3P_Q4K6:              ftype = LLAMA_FTYPE_MOSTLY_TQ3P;    break;
++            case GGML_TYPE_TQ4P:                   ftype = LLAMA_FTYPE_MOSTLY_TQ4P;    break;
++            case GGML_TYPE_TQ4P_G32:               ftype = LLAMA_FTYPE_MOSTLY_TQ4P;    break;
++            case GGML_TYPE_TQ4P_G64:               ftype = LLAMA_FTYPE_MOSTLY_TQ4P;    break;
++            case GGML_TYPE_TQ4P_G128:              ftype = LLAMA_FTYPE_MOSTLY_TQ4P;    break;
+             case GGML_TYPE_IQ2_XXS: ftype = LLAMA_FTYPE_MOSTLY_IQ2_XXS; break;
+             case GGML_TYPE_IQ2_XS:  ftype = LLAMA_FTYPE_MOSTLY_IQ2_XS;  break;

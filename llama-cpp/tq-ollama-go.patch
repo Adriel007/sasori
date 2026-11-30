@@ -2,7 +2,7 @@ diff --git a/fs/ggml/ggml.go b/fs/ggml/ggml.go
 index 4b4fcb1..7511f39 100644
 --- a/fs/ggml/ggml.go
 +++ b/fs/ggml/ggml.go
-@@ -428,6 +428,38 @@ func (t TensorType) BlockSize() uint64 {
+@@ -428,6 +428,46 @@ func (t TensorType) BlockSize() uint64 {
  		return 32
  	case TensorTypeNVFP4:
  		return 64
@@ -38,10 +38,18 @@ index 4b4fcb1..7511f39 100644
 +		return 256
 +	case TensorTypeTQ4P_G128:
 +		return 256
++	case TensorTypeTQ1P_Q4K6:
++		return 256
++	case TensorTypeTQ2P_Q4K6:
++		return 256
++	case TensorTypeTQ3P_Q4K6:
++		return 256
++	case TensorTypeTQ1PA:
++		return 256
  	case TensorTypeQ1_0:
  		return 128
  	default:
-@@ -539,6 +539,38 @@ func (t TensorType) TypeSize() uint64 {
+@@ -539,6 +545,46 @@ func (t TensorType) TypeSize() uint64 {
  		return 4 + blockSize/2
  	case TensorTypeQ1_0:
  		return 2 + blockSize/8
@@ -77,6 +85,14 @@ index 4b4fcb1..7511f39 100644
 +		return blockSize*4/4 + blockSize/64*2*4
 +	case TensorTypeTQ4P_G128:
 +		return blockSize*4/4 + blockSize/128*2*4
++	case TensorTypeTQ1P_Q4K6:
++		return blockSize*1/4 + blockSize/32*1 + 1*2
++	case TensorTypeTQ2P_Q4K6:
++		return blockSize*2/4 + blockSize/32*2 + 2*2
++	case TensorTypeTQ3P_Q4K6:
++		return blockSize*3/4 + blockSize/32*3 + 3*2
++	case TensorTypeTQ1PA:
++		return blockSize/4 + 2 + 2
  	default:
  		return 0
  	}
@@ -84,7 +100,7 @@ diff --git a/fs/ggml/type.go b/fs/ggml/type.go
 index 0b3be4d..5fa7c88 100644
 --- a/fs/ggml/type.go
 +++ b/fs/ggml/type.go
-@@ -292,6 +292,22 @@ const (
+@@ -292,6 +292,26 @@ const (
  	TensorTypeMXFP4
  	TensorTypeNVFP4
  	TensorTypeQ1_0
@@ -104,10 +120,14 @@ index 0b3be4d..5fa7c88 100644
 +	TensorTypeTQ4P_G32 // sasori K=4 g=32
 +	TensorTypeTQ4P_G64 // sasori K=4 g=64
 +	TensorTypeTQ4P_G128 // sasori K=4 g=128
++	TensorTypeTQ1P_Q4K6 // sasori K=1 g=32, q4k6 scale (6-bit sub + fp16 super/256)
++	TensorTypeTQ2P_Q4K6 // sasori K=2 g=32, q4k6 scale (BYTE_PP, 4.625 bpw)
++	TensorTypeTQ3P_Q4K6 // sasori K=3 g=32, q4k6 scale
++	TensorTypeTQ1PA // sasori K=1 g=256 asym (trit plane + f16 scale + f16 mu offset)
  )
  
  // ParseTensorType parses the provided GGUF tensor type
-@@ -436,6 +436,38 @@ func (t TensorType) String() string {
+@@ -436,6 +439,46 @@ func (t TensorType) String() string {
  		return "NVFP4"
  	case TensorTypeQ1_0:
  		return "Q1_0"
@@ -143,6 +163,14 @@ index 0b3be4d..5fa7c88 100644
 +		return "TQ4P_G64"
 +	case TensorTypeTQ4P_G128:
 +		return "TQ4P_G128"
++	case TensorTypeTQ1P_Q4K6:
++		return "TQ1P_Q4K6"
++	case TensorTypeTQ2P_Q4K6:
++		return "TQ2P_Q4K6"
++	case TensorTypeTQ3P_Q4K6:
++		return "TQ3P_Q4K6"
++	case TensorTypeTQ1PA:
++		return "TQ1PA"
  	default:
  		return "unknown"
  	}

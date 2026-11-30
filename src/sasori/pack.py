@@ -9,6 +9,7 @@ __all__ = [
     "pack_dualplane", "unpack_dualplane", "bytes_per_block", "TritBlock",
     "pack_kplane", "unpack_kplane", "bytes_per_block_k",
     "pack_kplane_full", "unpack_kplane_full", "pack_outliers", "unpack_outliers",
+    "pack_q4k6", "unpack_q4k6", "bytes_per_block_q4k6", "Q4K6_G",
 ]
 
 class TritBlock:
@@ -113,14 +114,18 @@ def unpack_dualplane(data: bytes, out: int, inn: int, group: int) -> DualPlane:
 
 QK_SUPER = 256
 
-def bytes_per_block_k(qk: int, k: int, g: int | None = None) -> int:
+def bytes_per_block_k(qk: int, k: int, g: int | None = None, asym: bool = False) -> int:
     nsub = qk // g if g else 1
-    return k * TritBlock.qs_bytes(qk) + k * nsub * 2
+    base = k * TritBlock.qs_bytes(qk) + k * nsub * 2
+    if asym:
+        base += k * nsub * 2
+    return base
 
 def _pack_kplane_blocks(kp: KPlane) -> bytes:
     out, inn = kp.shape
     g = kp.group
     K = kp.K
+    asym = kp.has_offsets                                 
     if QK_SUPER % g != 0:
         raise ValueError(f"group {g} must divide the super-block {QK_SUPER}")
     if inn % QK_SUPER != 0:
@@ -129,7 +134,7 @@ def _pack_kplane_blocks(kp: KPlane) -> bytes:
     n_super = inn // QK_SUPER
     n = out * n_super
     qb = TritBlock.qs_bytes(QK_SUPER)
-    bpb = bytes_per_block_k(QK_SUPER, K, g)
+    bpb = bytes_per_block_k(QK_SUPER, K, g, asym=asym)
     block = np.empty((n, bpb), dtype=np.uint8)
     for k in range(K):
         c = kp.codes[k].cpu().numpy().reshape(n, QK_SUPER)
@@ -138,6 +143,15 @@ def _pack_kplane_blocks(kp: KPlane) -> bytes:
     for k in range(K):
         d = np.ascontiguousarray(kp.scales[k].cpu().to(torch.float16).numpy()).reshape(n, nsub)
         block[:, off + k * nsub * 2:off + (k + 1) * nsub * 2] = d.view(np.uint8).reshape(n, nsub * 2)
+    if asym:                                              
+        mu_off = K * qb + K * nsub * 2
+        for k in range(K):
+            ok = kp.offsets[k] if kp.offsets is not None else None
+            if ok is not None:
+                mu = np.ascontiguousarray(ok.cpu().to(torch.float16).numpy()).reshape(n, nsub)
+            else:                                        
+                mu = np.zeros((n, nsub), dtype=np.float16)
+            block[:, mu_off + k * nsub * 2:mu_off + (k + 1) * nsub * 2] = mu.view(np.uint8).reshape(n, nsub * 2)
     return block.tobytes()
 
 def pack_kplane(kp: KPlane) -> bytes:
@@ -148,12 +162,12 @@ def pack_kplane(kp: KPlane) -> bytes:
         )
     return _pack_kplane_blocks(kp)
 
-def unpack_kplane(data: bytes, out: int, inn: int, group: int, k: int) -> KPlane:
+def unpack_kplane(data: bytes, out: int, inn: int, group: int, k: int, asym: bool = False) -> KPlane:
     g = group
     nsub = QK_SUPER // g
     n_super = inn // QK_SUPER
     qb = TritBlock.qs_bytes(QK_SUPER)
-    bpb = bytes_per_block_k(QK_SUPER, k, g)
+    bpb = bytes_per_block_k(QK_SUPER, k, g, asym=asym)
     n = out * n_super
     arr = np.frombuffer(data, dtype=np.uint8).reshape(n, bpb)
     codes = [
@@ -166,6 +180,91 @@ def unpack_kplane(data: bytes, out: int, inn: int, group: int, k: int) -> KPlane
         d = np.ascontiguousarray(
             arr[:, off + i * nsub * 2:off + (i + 1) * nsub * 2]).view(np.float16).reshape(out, n_super * nsub)
         scales.append(torch.from_numpy(d.astype(np.float32)))
+    offsets = None
+    if asym:                                             
+        mu_off = k * qb + k * nsub * 2
+        offsets = []
+        for i in range(k):
+            m = np.ascontiguousarray(
+                arr[:, mu_off + i * nsub * 2:mu_off + (i + 1) * nsub * 2]).view(np.float16).reshape(out, n_super * nsub)
+            offsets.append(torch.from_numpy(m.astype(np.float32)))
+    return KPlane(codes=codes, scales=scales, group=g, offsets=offsets)
+
+Q4K6_G = 32   
+
+def bytes_per_block_q4k6(qk: int, k: int, g: int = Q4K6_G) -> int:
+    if g != Q4K6_G:
+        raise ValueError(f"q4k6 is g={Q4K6_G} only (assumption A1), got g={g}")
+    nsub = qk // g
+    return k * TritBlock.qs_bytes(qk) + k * nsub + k * 2
+
+def _quantize_scales_q4k6(scales2d: np.ndarray, n_super: int, nsub: int) -> tuple[np.ndarray, np.ndarray]:
+    s = np.ascontiguousarray(scales2d, dtype=np.float32).reshape(-1, n_super, nsub)
+    amax = np.abs(s).max(axis=2)                                      
+    super_f = (amax / 63.0).astype(np.float16).astype(np.float32)     
+    denom = np.where(super_f > 0.0, super_f, 1.0)[:, :, None]
+    u6 = np.clip(np.rint(np.abs(s) / denom), 0, 63).astype(np.uint8)
+    u6 = np.where(super_f[:, :, None] > 0.0, u6, 0).astype(np.uint8)
+    sign = (s < 0.0).astype(np.uint8)
+    sub_byte = ((sign << 7) | (u6 & 0x3F)).astype(np.uint8)
+    return sub_byte.reshape(s.shape[0], n_super * nsub), super_f.reshape(s.shape[0], n_super).astype(np.float16)
+
+def _decode_scales_q4k6(sub: np.ndarray, super_f16: np.ndarray, nsub: int) -> np.ndarray:
+    n = sub.shape[0]
+    sign = ((sub >> 7) & 1).astype(np.uint32)
+    u6 = (sub & 0x3F).astype(np.float32)
+    sup = np.broadcast_to(super_f16.astype(np.float32), (n, nsub)).copy()
+    bits = sup.view(np.uint32)
+    bits ^= (sign << 31)
+    return (bits.view(np.float32) * u6).astype(np.float32)
+
+def pack_q4k6(kp: KPlane) -> bytes:
+    if kp.has_outliers:
+        raise NotImplementedError("q4k6 has no outlier sidecar; quantize outlier-free for GGUF")
+    if kp.has_offsets:
+        raise NotImplementedError("q4k6 is symmetric (no mu offsets); it is a scale format, not asym")
+    out, inn = kp.shape
+    K, g = kp.K, kp.group
+    if g != Q4K6_G:
+        raise ValueError(f"q4k6 requires group={Q4K6_G} (assumption A1), got {g}")
+    if inn % QK_SUPER != 0:
+        raise ValueError(f"in-dim {inn} not divisible by super-block {QK_SUPER}")
+    nsub = QK_SUPER // g
+    n_super = inn // QK_SUPER
+    n = out * n_super
+    qb = TritBlock.qs_bytes(QK_SUPER)
+    bpb = bytes_per_block_q4k6(QK_SUPER, K, g)
+    sub_off, sup_off = K * qb, K * qb + K * nsub
+    block = np.zeros((n, bpb), dtype=np.uint8)
+    for k in range(K):                                    
+        c = kp.codes[k].cpu().numpy().reshape(n, QK_SUPER)
+        block[:, k * qb:(k + 1) * qb] = _pack_plane_strided(c, QK_SUPER)
+    for k in range(K):                                    
+        scales_k = kp.scales[k].cpu().to(torch.float32).numpy()   
+        sub_byte, super_f16 = _quantize_scales_q4k6(scales_k, n_super, nsub)
+        block[:, sub_off + k * nsub:sub_off + (k + 1) * nsub] = sub_byte.reshape(n, nsub)
+        sup = np.ascontiguousarray(super_f16).reshape(n, 1).view(np.uint8).reshape(n, 2)
+        block[:, sup_off + k * 2:sup_off + (k + 1) * 2] = sup
+    return block.tobytes()
+
+def unpack_q4k6(data: bytes, out: int, inn: int, K: int, g: int = Q4K6_G) -> KPlane:
+    if g != Q4K6_G:
+        raise ValueError(f"q4k6 is g={Q4K6_G} only (assumption A1), got g={g}")
+    nsub = QK_SUPER // g
+    n_super = inn // QK_SUPER
+    n = out * n_super
+    qb = TritBlock.qs_bytes(QK_SUPER)
+    bpb = bytes_per_block_q4k6(QK_SUPER, K, g)
+    sub_off, sup_off = K * qb, K * qb + K * nsub
+    arr = np.frombuffer(data, dtype=np.uint8).reshape(n, bpb)
+    codes, scales = [], []
+    for k in range(K):
+        c = _unpack_plane_strided(arr[:, k * qb:(k + 1) * qb], QK_SUPER).reshape(out, inn)
+        codes.append(torch.from_numpy(c))
+        sub = arr[:, sub_off + k * nsub:sub_off + (k + 1) * nsub]
+        sup = np.ascontiguousarray(arr[:, sup_off + k * 2:sup_off + (k + 1) * 2]).view(np.float16).reshape(n, 1)
+        s = _decode_scales_q4k6(sub, sup, nsub)                            
+        scales.append(torch.from_numpy(s.reshape(out, n_super * nsub).astype(np.float32)))
     return KPlane(codes=codes, scales=scales, group=g)
 
 def pack_outliers(idx: torch.Tensor, val: torch.Tensor) -> bytes:
