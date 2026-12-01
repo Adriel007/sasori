@@ -9,7 +9,7 @@ with **CAN**, an additive code decoded by table lookups, and ships a `llama.cpp`
 **Qwen3.8-27B in 7.0 GB** (2.05 bits/weight counted over the whole file) keeping **98.6 % of the bf16 GSM8K score**,
 decoding at **1.77× the speed of Q4_0** on a 4-vCPU CPU, with no GPU.
 
-> **Status (30 Nov 2026).** CAN is the current format. The ternary `TQ{K}P` format that this repo shipped in July
+> **Status (1 Dec 2026).** CAN is the current format. The ternary `TQ{K}P` format that this repo shipped in July
 > (and that the Python package in `src/` still implements) is kept below as the [legacy line](#legacy-line-ternary-tqkp-july-2026).
 > Every number here is one run unless stated otherwise. Fact and hypothesis are labelled; negatives are listed next to the claims.
 
@@ -19,23 +19,34 @@ decoding at **1.77× the speed of Q4_0** on a 4-vCPU CPU, with no GPU.
 |---|---|---|---|---|---|
 | [Qwen3.8-27B](https://huggingface.co/FardoX/Qwen3.8-27B-Sasori-2bit-CPU-GGUF) | `Qwen3.8-27B-CAN-kd.gguf` (default) | 7.00 GB | 2.0496 | 0.8764 | 98.55 % |
 | [Qwen3.8-27B](https://huggingface.co/FardoX/Qwen3.8-27B-Sasori-2bit-CPU-GGUF) | `Qwen3.8-27B-CAN-A6.gguf` (below 2 bits) | 6.82 GB | **1.9965** | 0.8726 | 98.12 % |
+| [Qwen3.8-27B](https://huggingface.co/FardoX/Qwen3.8-27B-Sasori-2bit-CPU-GGUF) | `Qwen3.8-27B-CAN-kd-mtpQ4_K.gguf` (fast: `-kd` with the MTP layer in Q4_K, for speculative decoding) | 7.13 GB | 2.0879 | 167/200 on CPU, same as `-kd` (first 200 items) | |
 | [Phi-3-mini-4k](https://huggingface.co/FardoX/Phi-3-mini-4k-instruct-Sasori-2bit-CPU) | `config-B/…-CAN-kd-B.gguf` (whole model in CAN) | 0.97 GB | 2.020 | WikiText-2 PPL 8.63 (FP16 5.83) | |
 | [Phi-3-mini-4k](https://huggingface.co/FardoX/Phi-3-mini-4k-instruct-Sasori-2bit-CPU) | `…-CAN128-kd-A.gguf` (embedding and head in bf16) | 1.32 GB | 2.753 (2.031 on block linears) | WikiText-2 PPL 8.10 | |
 
 "Whole file" = file bytes × 8 / number of weights, so it includes the header, tokenizer, codebooks and embedding.
 
-The kernel is a patch for `llama.cpp` at commit `ad9d9e8` (x86 AVX2 CPU only: no CUDA, Metal or ARM yet):
+The kernel is a set of patches for `llama.cpp` (CPU only: no CUDA or Metal):
+
+| patch | `llama.cpp` base | CPU | what was checked |
+|---|---|---|---|
+| `can/can4.patch` (**default**) | `ad9d9e8` | x86 AVX2 | same output as `can3` bit for bit; faster at some thread counts (see Speed) |
+| `can/can3.patch` | `ad9d9e8` | x86 AVX2 | previous kernel |
+| `can/can3.patch`, then `can/can3_neon.patch` | `ad9d9e8` | ARM (aarch64 NEON) | output identical bit for bit to AVX2 in 64 test cases under `qemu-aarch64` (gcc and clang); **speed on real ARM hardware not measured** |
+| `can/can3_master.patch` | `713fee7` (master, 1 Dec 2026) | x86 AVX2 | kernel output identical bit for bit, and Phi-3 perplexity identical (7.3345), to the `ad9d9e8` build on the same VM; speed not measured; Phi-3 supported |
+| `can/can3_phi3.patch` | `ad9d9e8` | x86 AVX2 | Phi-3 files |
+
 
 ```sh
 git clone https://github.com/ggml-org/llama.cpp && cd llama.cpp
 git checkout ad9d9e8f50e6ff9a6bfbbdd3aef6d74a8428cf4e
-git apply <sasori>/can/can3.patch          # Phi-3: can/can3_phi3.patch
+git apply <sasori>/can/can4.patch          # Phi-3: can/can3_phi3.patch
 cmake -B build -DGGML_CUDA=OFF -DGGML_NATIVE=ON -DLLAMA_CURL=OFF
 cmake --build build -j --target llama-cli llama-server
 ./build/bin/llama-server -m Qwen3.8-27B-CAN-kd.gguf -c 8192 -ngl 0
+# fast variant: -m Qwen3.8-27B-CAN-kd-mtpQ4_K.gguf --spec-type draft-mtp
 ```
 
-Stock `llama.cpp` cannot load these files. The A6 file needs the current `can3.patch` (types `CAN128D8`/`CAN96D8`);
+Stock `llama.cpp` cannot load these files. The A6 file needs `can4.patch`, the current `can3.patch` or `can3_master.patch` (types `CAN128D8`/`CAN96D8`);
 the July-era patch does not have them.
 
 ## How CAN works
@@ -84,18 +95,24 @@ Generation (`llama-bench tg128`), ratio taken inside the same VM:
 |---|---|---|---|
 | Qwen3.8-27B, PTQ file (same layout as `-kd`) | AMD EPYC 9655, 4 vCPU, AVX2 build, 3 VMs | Q4_0 | **1.77×** (1.63–1.80); 5.75 vs 3.25 tok/s |
 | Qwen3.8-27B, A6 | Xeon 2.2 GHz, 2 cores, 1 VM, n = 6 | `-kd` | 0.95× (mean; median 0.98×) |
+| Qwen3.8-27B `-kd`, `can4` kernel | laptop Intel i5-1334U (2 P + 8 E cores), n = 6 | `can3` kernel | **1.21×** at 6 threads; 1.02× at 2 threads (tie) |
 | Phi-3-mini (A / B) | Xeon 2.2 GHz, 4 vCPU, 1 VM | Q4_0 | 2.2× / 2.3× |
 | Llama-2-7B (CAN-B) | Xeon 2.2 GHz, 4 vCPU, 1 VM | IQ2_XXS | 4.66× |
 | Llama-2-7B (CAN-B) | Xeon Gold 6342, AVX-512, 7.65 vCPU | IQ2_XXS | 1.87× |
 
-The `-kd` file was not re-timed against Q4_0; it has the same tensor types, so the same speed is expected (Hypothesis).
+`can4` splits the work between the laptop's fast and slow cores; the best `can4` setting over the best `can3` setting on that
+laptop is only 1.05× (ranges overlap), so the gain is mostly at thread counts where `can3` was unbalanced. The `-kd` file was not re-timed against Q4_0; it has the same tensor types, so the same speed is expected (Hypothesis).
 Prompt processing is 1.7× Q4_0 on the EPYC VMs; on the AVX-512 host it is slower than IQ2 (our kernel is AVX2 only).
 
-**Speculative decoding with the model's own MTP layer** (llama.cpp `draft-mtp`, 20 short GSM8K prompts, one laptop):
-with the MTP layer stored in CAN-128 it *loses* (0.91×, acceptance 0.47). Storing only that layer in Q8_0 (+0.10 bits/weight,
-2.15 in total) raises acceptance to 0.82 and gives **1.30×** [1.26, 1.35] at 12 threads (1.03× at 6). On this CPU path the
-logits depend on batch size, so the accelerated text is not always identical to the plain one (7 of 20 prompts differed).
-That Q8_0-MTP variant is measured but not released.
+**Speculative decoding with the model's own MTP layer** (llama.cpp `draft-mtp`, one laptop):
+with the MTP layer stored in CAN-128 it *loses* (0.91×, acceptance 0.47). Storing only that layer in Q8_0 (+0.10 bits/weight)
+raises acceptance to 0.82 and gives **1.30×** [1.26, 1.35] at 12 threads (1.03× at 6). In Q4_K (+0.038 bits/weight, the released
+`-mtpQ4_K` file) the speedup stays within 5 % of Q8_0 (ratio 1.002 [0.954, 1.056], 12 threads). With `can4` and the MTP layer
+together, generation is **1.37×** [1.33, 1.41] the plain `can3` file at 6 threads (Q8_0 MTP, short GSM8K prompts; 1.28× at 12).
+- **Quality of the fast file:** on the first 200 GSM8K items (CPU, `can4`, 6 threads, speculation on) it scored 167/200, the same
+  as `-kd` without speculation (1 discordant item each way, McNemar p = 1). With N = 200, a real drop of up to ~3 points could still pass.
+- On this CPU path the logits depend on batch size, so the accelerated text is not always identical to the plain one (136 of 200
+  answers identical).
 
 ## Going below 2 bits
 
@@ -132,6 +149,7 @@ with near-bf16 GSM8K. Whether distillation can rescue the 1.5–1.8 range is ope
 - One run per configuration; GSM8K 95 % intervals are about ±1.8 points. GSM8K (short prompts) is the main benchmark;
   MATH-500 only for `-kd`; no long-context, agentic or vision tests on CAN.
 - The CAN-96 embedding of A6 was checked only at 512-token context; on another model a CAN-96 embedding collapsed at 4096.
+- ARM support is checked for correctness only (emulated); no ARM speed has been measured.
 - Speeds come from cloud VMs and one laptop; your CPU will differ. On the i5-1334U laptop the 27B decode used about half
   of the measured memory bandwidth, so it is not purely bandwidth-bound there.
 - The PTQ/KD production scripts are research code and are not packaged here yet. The Hugging Face repos carry the codes

@@ -1,0 +1,121 @@
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 4b1585dce..c78b7ab13 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -12455,6 +12455,9 @@ void ggml_compute_forward_lightning_indexer(
+ }
+ #if defined(__AVX2__)
+ #include <immintrin.h>
++#elif defined(__aarch64__) && defined(__ARM_NEON) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++#define CAN_NEON 1
++#include <arm_neon.h>
+ #endif
+ 
+ // ==================================================================== E3: tipo CAN (codigo aditivo de nibbles), CPU
+@@ -12463,6 +12466,8 @@ void ggml_compute_forward_lightning_indexer(
+ // t = g*M + m, grupo g de 8 colunas, livro m; NP = 32*M) e 32 d em fp16. Livros float por nome do tensor
+ // (ggml_can_livros). y[r] = sum_b d[r,b] * Delta_b * sum_t T8[b][t][idx(r,b,t)], T8 = tabelas <x_g, C_m[j]> em int8 com
+ // passo Delta_b por superbloco (o kernel do E2, igual bit a bit a emulacao inteira). Lote > 1: as mesmas tabelas por coluna.
++// Tres caminhos com a MESMA sequencia de operacoes em float (FMA com e, b crescentes; arredondamento ao par), logo a mesma
++// saida bit a bit para entradas finitas: AVX2, NEON (aarch64, so a base armv8-a: tbl no lugar do pshufb) e escalar.
+ 
+ static inline void can_parte(int64_t n, int tid, int T, int64_t & a, int64_t & b) { a = n * tid / T; b = n * (tid + 1) / T; }
+ 
+@@ -12516,6 +12521,42 @@ static float can_prep(const float * x, const float * Bt, int M, int b, float * T
+         const __m256i p = _mm256_permute4x64_epi64(_mm256_packs_epi32(i0, i1), 0xD8);
+         _mm_storeu_si128((__m128i *) (T8 + 16 * j), _mm_packs_epi16(_mm256_castsi256_si128(p), _mm256_extracti128_si256(p, 1)));
+     }
++#elif defined(CAN_NEON)
++    float32x4_t vmax = vdupq_n_f32(0.f);
++    int k = 0;
++    for (int g = 0; g < 64; g++) {
++        const float * xg = x + 512 * b + 8 * g;
++        for (int m = 0; m < M; m++) {
++            float32x4_t a0 = vdupq_n_f32(0.f), a1 = a0, a2 = a0, a3 = a0;
++#pragma GCC unroll 8
++            for (int e = 0; e < 8; e++) {
++                const float * Be = Bt + (m * 8 + e) * 16;
++                a0 = vfmaq_n_f32(a0, vld1q_f32(Be), xg[e]);
++                a1 = vfmaq_n_f32(a1, vld1q_f32(Be + 4), xg[e]);
++                a2 = vfmaq_n_f32(a2, vld1q_f32(Be + 8), xg[e]);
++                a3 = vfmaq_n_f32(a3, vld1q_f32(Be + 12), xg[e]);
++            }
++            vst1q_f32(Tf + 16 * k, a0);
++            vst1q_f32(Tf + 16 * k + 4, a1);
++            vst1q_f32(Tf + 16 * k + 8, a2);
++            vst1q_f32(Tf + 16 * k + 12, a3);
++            vmax = vmaxq_f32(vmax, vmaxq_f32(vmaxq_f32(vabsq_f32(a0), vabsq_f32(a1)), vmaxq_f32(vabsq_f32(a2), vabsq_f32(a3))));
++            k++;
++        }
++    }
++    amax = vmaxvq_f32(vmax);
++    if (amax == 0.f) { amax = 1.f; }
++    const float32x4_t vinv = vdupq_n_f32(127.f / amax);
++    for (int j = 0; j < NT; j++) {
++        // vcvtnq: arredonda ao par mais proximo, como o cvtps_epi32 no modo padrao
++        const int32x4_t i0 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(Tf + 16 * j), vinv));
++        const int32x4_t i1 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(Tf + 16 * j + 4), vinv));
++        const int32x4_t i2 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(Tf + 16 * j + 8), vinv));
++        const int32x4_t i3 = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(Tf + 16 * j + 12), vinv));
++        const int16x8_t s0 = vcombine_s16(vqmovn_s32(i0), vqmovn_s32(i1));
++        const int16x8_t s1 = vcombine_s16(vqmovn_s32(i2), vqmovn_s32(i3));
++        vst1q_s8(T8 + 16 * j, vcombine_s8(vqmovn_s16(s0), vqmovn_s16(s1)));
++    }
+ #else
+     int k = 0;
+     for (int g = 0; g < 64; g++) {
+@@ -12577,6 +12618,54 @@ static void can_scan_tile(const uint8_t * base, const int8_t * T8c, const float
+         f3 = _mm256_fmadd_ps(d3, _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(_mm256_extracti128_si256(a1, 1))), f3); // 24-31
+     }
+     _mm256_storeu_ps(y, f0); _mm256_storeu_ps(y + 8, f1); _mm256_storeu_ps(y + 16, f2); _mm256_storeu_ps(y + 24, f3);
++#elif defined(CAN_NEON)
++    const uint8x16_t m0f = vdupq_n_u8(0x0F);
++    float32x4_t f[8];   // f[q]: linhas 4q .. 4q+3
++#pragma GCC unroll 8
++    for (int q = 0; q < 8; q++) { f[q] = vdupq_n_f32(0.f); }
++    for (int b = 0; b < nsb; b++) {
++        const uint8_t * ib = base + b * sbb;
++        const int8_t * T = T8c + (size_t) b * 2 * NP * 16;
++        // acumuladores int16 por linha: a0 = 0-7, a1 = 8-15, a2 = 16-23, a3 = 24-31. |soma| <= 2 * 128 * 127 = 32512, sem estouro
++        int16x8_t a0 = vdupq_n_s16(0), a1 = a0, a2 = a0, a3 = a0;
++#pragma GCC unroll 4
++        for (int p = 0; p < NP; p++) {
++            const int8x16_t t0 = vld1q_s8(T + 32 * p), t1 = vld1q_s8(T + 32 * p + 16);
++            const uint8x16_t v0 = vld1q_u8(ib + 32 * p), v1 = vld1q_u8(ib + 32 * p + 16);   // linhas 0-15 e 16-31
++            const int8x16_t r00 = vqtbl1q_s8(t0, vandq_u8(v0, m0f)), r01 = vqtbl1q_s8(t1, vshrq_n_u8(v0, 4));
++            const int8x16_t r10 = vqtbl1q_s8(t0, vandq_u8(v1, m0f)), r11 = vqtbl1q_s8(t1, vshrq_n_u8(v1, 4));
++            a0 = vaddw_s8(vaddw_s8(a0, vget_low_s8(r00)), vget_low_s8(r01));
++            a1 = vaddw_high_s8(vaddw_high_s8(a1, r00), r01);
++            a2 = vaddw_s8(vaddw_s8(a2, vget_low_s8(r10)), vget_low_s8(r11));
++            a3 = vaddw_high_s8(vaddw_high_s8(a3, r10), r11);
++        }
++        const float32x4_t dv = vdupq_n_f32(dl[b]);
++        float32x4_t d[8];
++        if (D8) {
++            const uint8_t * cp = ib + 32 * NP;   // 32 indices de 1 byte na paleta fp16 do tensor (floats em lut)
++#pragma GCC unroll 8
++            for (int q = 0; q < 8; q++) {
++                const float t[4] = { lut[cp[4 * q]], lut[cp[4 * q + 1]], lut[cp[4 * q + 2]], lut[cp[4 * q + 3]] };
++                d[q] = vmulq_f32(vld1q_f32(t), dv);
++            }
++        } else {
++            const uint8_t * dp = ib + 32 * NP;   // 32 d em fp16
++#pragma GCC unroll 4
++            for (int h = 0; h < 4; h++) {
++                const float16x8_t d16 = vreinterpretq_f16_u8(vld1q_u8(dp + 16 * h));
++                d[2 * h]     = vmulq_f32(vcvt_f32_f16(vget_low_f16(d16)), dv);
++                d[2 * h + 1] = vmulq_f32(vcvt_high_f32_f16(d16), dv);
++            }
++        }
++        const int16x8_t acc[4] = { a0, a1, a2, a3 };
++#pragma GCC unroll 4
++        for (int h = 0; h < 4; h++) {
++            f[2 * h]     = vfmaq_f32(f[2 * h],     d[2 * h],     vcvtq_f32_s32(vmovl_s16(vget_low_s16(acc[h]))));
++            f[2 * h + 1] = vfmaq_f32(f[2 * h + 1], d[2 * h + 1], vcvtq_f32_s32(vmovl_high_s16(acc[h])));
++        }
++    }
++#pragma GCC unroll 8
++    for (int q = 0; q < 8; q++) { vst1q_f32(y + 4 * q, f[q]); }
+ #else
+     float acc[32] = {0};
+     for (int b = 0; b < nsb; b++) {
