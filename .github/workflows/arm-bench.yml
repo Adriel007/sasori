@@ -1,0 +1,77 @@
+name: arm-bench
+# Correção do kernel CAN em NEON e velocidade em ARM real (runner aarch64 do GitHub). Uma rodada, um runner.
+on: workflow_dispatch
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      COMMIT: ad9d9e8
+      HF: https://huggingface.co
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências e CPU
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq cmake g++ python3-numpy
+          mkdir -p out; lscpu | tee out/lscpu.txt; free -g | tee out/free.txt; df -h . | tee out/df.txt
+      - name: llama.cpp ad9d9e8 + patches
+        run: |
+          git clone -q --filter=blob:none https://github.com/ggml-org/llama.cpp.git llama-base
+          git -C llama-base checkout -qf $COMMIT
+          # só o caso LLM_ARCH_PHI3 do can3_phi3.patch (o resto dele repete o can3 antigo)
+          awk '/^--- a\/src\/llama-model.cpp/{p=1} p' can/can3_phi3.patch > phi3-1linha.patch
+          arvore() { d=$1; shift; git -C llama-base worktree add -qf --detach "$PWD/$d" $COMMIT; for p in "$@"; do git -C "$d" apply "$PWD/$p"; echo "$d: $p"; done; }
+          arvore src-ref  can/can3.patch                                   # NEON ausente: escalar em aarch64
+          arvore src-neon can/can3.patch can/can3_neon.patch
+          arvore src-bench can/can3.patch can/can3_neon.patch phi3-1linha.patch
+      - name: Passo 1 - teste de correção NEON (escalar x NEON, hardware real)
+        run: |
+          set -eo pipefail
+          for n in ref neon; do
+            cmake -S src-$n -B b-$n -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF \
+              -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF > cmake-$n.log 2>&1
+            cmake --build b-$n --target ggml -j4 > build-$n.log 2>&1
+            L=b-$n/ggml/src
+            g++ -O2 -static can/neon_test/test_can_neon.cpp -Isrc-$n/ggml/include -Wl,--start-group $L/libggml.a $L/libggml-cpu.a $L/libggml-base.a -Wl,--end-group -lpthread -lm -ldl -o t-$n
+            objdump -d --no-show-raw-insn -C t-$n | awk -v v=$n '/^[0-9a-f]+ <.*>:$/{f=($0 ~ /can_scan_tile|can_prep|mul_mat_can/)} f&&$2=="tbl"{t++} f&&$2=="fcvtns"{c++} END{printf "INSTR %s tbl=%d fcvtns=%d\n",v,t,c}' | tee -a out/passo1.txt
+          done
+          (cd can/neon_test && python3 -I prep_teste_neon.py "$GITHUB_WORKSPACE/casos") > prep.log 2>&1 || { cat prep.log; exit 1; }
+          CASOS=$(ls casos/*.meta | sed 's/\.meta$//' | sort); echo "casos: $(echo "$CASOS" | wc -l)" | tee -a out/passo1.txt
+          FALHAS=0
+          for T in 1 3; do
+            ./t-ref  ref-t$T.out  $T $CASOS > out/res-ref-t$T.log
+            ./t-neon neon-t$T.out $T $CASOS > out/res-neon-t$T.log
+            if cmp -s ref-t$T.out neon-t$T.out; then echo "PARIDADE neon x escalar threads=$T: 0 bytes diferentes de $(stat -c %s ref-t$T.out)" | tee -a out/passo1.txt
+            else echo "FALHA threads=$T: $(cmp -l ref-t$T.out neon-t$T.out | wc -l) bytes diferentes" | tee -a out/passo1.txt; FALHAS=$((FALHAS+1)); fi
+            sha256sum ref-t$T.out neon-t$T.out | tee -a out/passo1.txt
+          done
+          echo "FALHAS=$FALHAS" | tee -a out/passo1.txt
+          [ $FALHAS -eq 0 ]
+      - name: Build do llama-bench e llama-quantize (nativo)
+        run: |
+          cmake -S src-bench -B b-bench -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=ON -DLLAMA_CURL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_UI=OFF > cmake-bench.log 2>&1
+          cmake --build b-bench --target llama-bench llama-quantize llama-cli -j4 > build-bench.log 2>&1
+          ./b-bench/bin/llama-bench --help | head -1; grep -E "GGML_CPU_ARM_ARCH|GGML_NATIVE|CMAKE_C_FLAGS:" b-bench/CMakeCache.txt | tee out/flags.txt
+          grep -m1 -o "march=[^ ]*" b-bench/ggml/src/CMakeFiles/ggml-cpu.dir/flags.make | tee -a out/flags.txt || true
+      - name: Modelos
+        run: |
+          set -e; mkdir -p m
+          curl -sfL --retry 3 -o m/can-B.gguf $HF/FardoX/Phi-3-mini-4k-instruct-Sasori-2bit-CPU/resolve/main/config-B/Phi-3-mini-4k-instruct-CAN-kd-B.gguf
+          curl -sfL --retry 3 -o m/fp16.gguf $HF/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-fp16.gguf
+          ./b-bench/bin/llama-quantize m/fp16.gguf m/q4_0.gguf Q4_0 4 > out/quantize.log 2>&1
+          rm m/fp16.gguf
+          curl -sfL --retry 3 -o m/iq2xxs.gguf $HF/bartowski/Phi-3-mini-4k-instruct-GGUF/resolve/main/Phi-3-mini-4k-instruct-IQ2_XXS.gguf || echo "IQ2_XXS indisponível" | tee out/iq2.txt
+          ls -l m | tee out/modelos.txt; sha256sum m/*.gguf | tee -a out/modelos.txt
+      - name: Passo 2 - llama-bench (pp64, tg64, 6 repetições)
+        run: |
+          for f in can-B q4_0 iq2xxs; do
+            [ -f m/$f.gguf ] || continue
+            # intercalado por modelo, threads 1 e 4
+            ./b-bench/bin/llama-bench -m m/$f.gguf -p 64 -n 64 -r 6 -t 1,4 -o json > out/bench-$f.json 2> out/bench-$f.err
+            ./b-bench/bin/llama-bench -m m/$f.gguf -p 64 -n 64 -r 6 -t 1,4 -o md | tee out/bench-$f.md
+          done
+          ./b-bench/bin/llama-cli --version 2>&1 | head -3 | tee out/version.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: arm-real, path: out/ }
