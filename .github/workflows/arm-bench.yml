@@ -35,7 +35,7 @@ jobs:
             g++ -O2 -static can/neon_test/test_can_neon.cpp -Isrc-$n/ggml/include -Wl,--start-group $L/libggml.a $L/libggml-cpu.a $L/libggml-base.a -Wl,--end-group -lpthread -lm -ldl -o t-$n
             objdump -d --no-show-raw-insn -C t-$n | awk -v v=$n '/^[0-9a-f]+ <.*>:$/{f=($0 ~ /can_scan_tile|can_prep|mul_mat_can/)} f&&$2=="tbl"{t++} f&&$2=="fcvtns"{c++} END{printf "INSTR %s tbl=%d fcvtns=%d\n",v,t,c}' | tee -a out/passo1.txt
           done
-          (cd can/neon_test && python3 -I prep_teste_neon.py "$GITHUB_WORKSPACE/casos") > prep.log 2>&1 || { cat prep.log; exit 1; }
+          (cd can/neon_test && python3 prep_teste_neon.py "$GITHUB_WORKSPACE/casos") > prep.log 2>&1 || { cat prep.log; exit 1; }
           CASOS=$(ls casos/*.meta | sed 's/\.meta$//' | sort); echo "casos: $(echo "$CASOS" | wc -l)" | tee -a out/passo1.txt
           FALHAS=0
           for T in 1 3; do
