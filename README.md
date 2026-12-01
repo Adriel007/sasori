@@ -32,6 +32,7 @@ The kernel is a set of patches for `llama.cpp` (CPU only: no CUDA or Metal):
 | `can/can4.patch` (**default**) | `ad9d9e8` | x86 AVX2 | same output as `can3` bit for bit; faster at some thread counts (see Speed) |
 | `can/can3.patch` | `ad9d9e8` | x86 AVX2 | previous kernel |
 | `can/can3.patch`, then `can/can3_neon.patch` | `ad9d9e8` | ARM (aarch64 NEON) | output identical bit for bit to AVX2 in 64 test cases under `qemu-aarch64` (gcc and clang); **speed on real ARM hardware not measured** |
+| `can/can4_master.patch` (**recommended on current llama.cpp**) | `713fee7` (master, 1 Dec 2026) | x86 AVX2 | `can4` kernel on master: output identical bit for bit to `can3_master`; generation 1.04× / 1.09× the `ad9d9e8` `can4` build at 2 / 6 threads on one laptop (no regression); loads Qwen3.8-27B; Phi-3 supported |
 | `can/can3_master.patch` | `713fee7` (master, 1 Dec 2026) | x86 AVX2 | kernel output identical bit for bit, and Phi-3 perplexity identical (7.3345), to the `ad9d9e8` build on the same VM; speed not measured; Phi-3 supported |
 | `can/can3_phi3.patch` | `ad9d9e8` | x86 AVX2 | Phi-3 files |
 
