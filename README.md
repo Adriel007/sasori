@@ -98,6 +98,7 @@ Generation (`llama-bench tg128`), ratio taken inside the same VM:
 | Qwen3.8-27B, A6 | Xeon 2.2 GHz, 2 cores, 1 VM, n = 6 | `-kd` | 0.95× (mean; median 0.98×) |
 | Qwen3.8-27B `-kd`, `can4` kernel | laptop Intel i5-1334U (2 P + 8 E cores), n = 6 | `can3` kernel | **1.21×** at 6 threads; 1.02× at 2 threads (tie) |
 | Phi-3-mini (A / B) | Xeon 2.2 GHz, 4 vCPU, 1 VM | Q4_0 | 2.2× / 2.3× |
+| Phi-3-mini (B), **ARM** (NEON patch) | Neoverse-N2, 4 vCPU (GitHub Actions `ubuntu-24.04-arm`), 1 run, n = 6 | Q4_0 | **1.82×** generation (tg64); prompt 0.62× |
 | Llama-2-7B (CAN-B) | Xeon 2.2 GHz, 4 vCPU, 1 VM | IQ2_XXS | 4.66× |
 | Llama-2-7B (CAN-B) | Xeon Gold 6342, AVX-512, 7.65 vCPU | IQ2_XXS | 1.87× |
 
@@ -150,7 +151,7 @@ with near-bf16 GSM8K. Whether distillation can rescue the 1.5–1.8 range is ope
 - One run per configuration; GSM8K 95 % intervals are about ±1.8 points. GSM8K (short prompts) is the main benchmark;
   MATH-500 only for `-kd`; no long-context, agentic or vision tests on CAN.
 - The CAN-96 embedding of A6 was checked only at 512-token context; on another model a CAN-96 embedding collapsed at 4096.
-- ARM support is checked for correctness only (emulated); no ARM speed has been measured.
+- ARM: kernel output identical bit for bit to x86 on a real Neoverse-N2; speed measured on that one cloud runner only (not on Mac or phones).
 - Speeds come from cloud VMs and one laptop; your CPU will differ. On the i5-1334U laptop the 27B decode used about half
   of the measured memory bandwidth, so it is not purely bandwidth-bound there.
 - The PTQ/KD production scripts are research code and are not packaged here yet. The Hugging Face repos carry the codes
