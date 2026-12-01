@@ -51,7 +51,7 @@ jobs:
         run: |
           cmake -S src-bench -B b-bench -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=ON -DLLAMA_CURL=OFF \
             -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_UI=OFF > cmake-bench.log 2>&1
-          cmake --build b-bench --target llama-bench llama-quantize llama-cli -j4 > build-bench.log 2>&1
+          cmake --build b-bench --target llama-bench llama-quantize -j4 > build-bench.log 2>&1 || { grep -n -B2 -A8 'error' build-bench.log | head -60; exit 1; }
           ./b-bench/bin/llama-bench --help | head -1; grep -E "GGML_CPU_ARM_ARCH|GGML_NATIVE|CMAKE_C_FLAGS:" b-bench/CMakeCache.txt | tee out/flags.txt
           grep -m1 -o "march=[^ ]*" b-bench/ggml/src/CMakeFiles/ggml-cpu.dir/flags.make | tee -a out/flags.txt || true
       - name: Modelos
@@ -71,7 +71,7 @@ jobs:
             ./b-bench/bin/llama-bench -m m/$f.gguf -p 64 -n 64 -r 6 -t 1,4 -o json > out/bench-$f.json 2> out/bench-$f.err
             ./b-bench/bin/llama-bench -m m/$f.gguf -p 64 -n 64 -r 6 -t 1,4 -o md | tee out/bench-$f.md
           done
-          ./b-bench/bin/llama-cli --version 2>&1 | head -3 | tee out/version.txt || true
+          git -C llama-base rev-parse --short HEAD | tee out/version.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: arm-real, path: out/ }
