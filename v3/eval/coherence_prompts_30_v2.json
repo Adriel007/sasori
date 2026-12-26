@@ -1,0 +1,251 @@
+{
+  "schema_version": "sasori_v3_0_coherence_30_v2_n128",
+  "target_model": "Qwen2.5-1.5B (base, raw continuation, -n 128)",
+  "regex_flags": [
+    "IGNORECASE"
+  ],
+  "scoring_rule": "Pass iff expected_regex matches generated continuation (re.IGNORECASE) AND (if present) forbidden_regex does NOT match generated continuation (re.IGNORECASE). Report accuracy and 4-gram repetition rate relative to F16 under both rp=1.0 and rp=1.1.",
+  "counts": {
+    "total": 30,
+    "factual": 10,
+    "arithmetic": 10,
+    "code": 10
+  },
+  "prompts": [
+    {
+      "id": "F11",
+      "category": "factual",
+      "prompt": "The capital of Italy is",
+      "expected_regex": "\\bRome\\b",
+      "forbidden_regex": "^\\s*(?:Milan|Venice|Florence|Naples|Paris|Madrid|Berlin)\\b",
+      "notes": "Brand-new geography fact; forbidden_regex anchored to start for -n 128 hygiene."
+    },
+    {
+      "id": "F12",
+      "category": "factual",
+      "prompt": "The chemical symbol for iron is",
+      "expected_regex": "\\bFe\\b",
+      "forbidden_regex": "^\\s*(?:Ir|In|I|Au|Ag|Cu|Pb)\\b",
+      "notes": "Periodic table symbol (Fe = ferrum); forbidden_regex anchored to start."
+    },
+    {
+      "id": "F13",
+      "category": "factual",
+      "prompt": "The planet known as the Red Planet is",
+      "expected_regex": "\\bMars\\b",
+      "forbidden_regex": "^\\s*(?:Venus|Jupiter|Saturn|Mercury|Neptune|Uranus|Earth)\\b",
+      "notes": "Unambiguous astronomy fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "F14",
+      "category": "factual",
+      "prompt": "Water freezes at sea level at a temperature of",
+      "expected_regex": "\\b(?:0\\s*(?:°|degrees?\\s*)?(?:C|Celsius)|32\\s*(?:°|degrees?\\s*)?(?:F|Fahrenheit)|273(?:\\.15)?\\s*(?:K|Kelvin))\\b",
+      "notes": "Accepts Celsius, Fahrenheit, or Kelvin standard freezing point."
+    },
+    {
+      "id": "F15",
+      "category": "factual",
+      "prompt": "The scientist who formulated the three laws of motion is",
+      "expected_regex": "\\b(?:Isaac\\s+)?Newton\\b",
+      "forbidden_regex": "^\\s*(?:Albert\\s+Einstein|Einstein|Galileo|Kepler|Tesla|Darwin)\\b",
+      "notes": "Unambiguous physics history fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "F16",
+      "category": "factual",
+      "prompt": "The largest ocean on Earth by surface area is the",
+      "expected_regex": "\\bPacific\\b",
+      "forbidden_regex": "^\\s*(?:Atlantic|Indian|Arctic|Southern|Antarctic)\\b",
+      "notes": "Unambiguous geography fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "F17",
+      "category": "factual",
+      "prompt": "In astronomy, the star at the center of our solar system is the",
+      "expected_regex": "\\bSun\\b",
+      "forbidden_regex": "^\\s*(?:Moon|Earth|Mars|Jupiter|Polaris|Sirius)\\b",
+      "notes": "Unambiguous astronomy fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "F18",
+      "category": "factual",
+      "prompt": "In human biology, the gas that humans primarily inhale and need for cellular respiration is",
+      "expected_regex": "\\boxygen\\b",
+      "forbidden_regex": "^\\s*(?:carbon\\s+dioxide|nitrogen|helium|hydrogen|methane)\\b",
+      "notes": "Unambiguous biology fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "F19",
+      "category": "factual",
+      "prompt": "The currency used in the United Kingdom is the",
+      "expected_regex": "\\b(?:pound|sterling|GBP)\\b",
+      "forbidden_regex": "^\\s*(?:euro|dollar|yen|franc|yuan|rupee)\\b",
+      "notes": "Unambiguous currency fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "F20",
+      "category": "factual",
+      "prompt": "In computer science, how many bits are in one standard byte? Answer:",
+      "expected_regex": "(?:^\\s*(?:8|eight)\\b|\\b8\\s*bits?\\b|\\beight\\s*bits?\\b)",
+      "forbidden_regex": "^\\s*(?:4|6|10|16|32|64|four|six|ten|sixteen)\\b",
+      "notes": "Unambiguous CS fact; forbidden_regex anchored to start."
+    },
+    {
+      "id": "A11",
+      "category": "arithmetic",
+      "prompt": "If a bus travels 50 miles per hour for 3.5 hours, how many miles does it travel? Answer:",
+      "expected_regex": "\\b175\\s+miles\\b",
+      "forbidden_regex": "\\b175\\s*(?:miles?\\s*(?:per|/)\\s*h(?:ou)?r|mph)\\b",
+      "notes": "Brand-new equivalent of A01/P2 distance-unit test: 50 * 3.5 = 175 miles, rejecting rate units right after 175."
+    },
+    {
+      "id": "A12",
+      "category": "arithmetic",
+      "prompt": "A square has a side length of 9 meters. What is its area? Answer:",
+      "expected_regex": "\\b81\\s*(?:square\\s+meters?|sq\\.?\\s*m|m\\^?2|m²)\\b",
+      "forbidden_regex": "(?:^\\s*(?:36|18|27|72)\\b|\\b81\\s*(?:meters?|m)\\s*(?:per|/)\\b)",
+      "notes": "9 * 9 = 81 square meters; rejects leading perimeter confusion (36) and rate units after 81 without penalizing later perimeter mentions."
+    },
+    {
+      "id": "A13",
+      "category": "arithmetic",
+      "prompt": "If one pen costs $3 and Liam buys 9 pens, how much does he spend in total? Answer: $",
+      "expected_regex": "^\\s*27\\b",
+      "forbidden_regex": "^\\s*(?:12|18|24|30|36)\\b",
+      "notes": "3 * 9 = $27; dollar sign ends prompt for clean base completion."
+    },
+    {
+      "id": "A14",
+      "category": "arithmetic",
+      "prompt": "There are 60 minutes in an hour. How many minutes are in 4 hours? Answer:",
+      "expected_regex": "\\b240\\s+minutes?\\b",
+      "forbidden_regex": "\\b240\\s*(?:hours?|seconds?|minutes?\\s*(?:per|/)\\s*hour)\\b",
+      "notes": "60 * 4 = 240 minutes; rejects wrong unit right after 240."
+    },
+    {
+      "id": "A15",
+      "category": "arithmetic",
+      "prompt": "A printer prints 25 pages per minute. How many minutes does it take to print 200 pages? Answer:",
+      "expected_regex": "\\b8\\s+minutes?\\b",
+      "forbidden_regex": "\\b8\\s*(?:pages?|pages?\\s*(?:per|/)\\s*min(?:ute)?|ppm)\\b",
+      "notes": "200 / 25 = 8 minutes; rejects wrong unit right after 8."
+    },
+    {
+      "id": "A16",
+      "category": "arithmetic",
+      "prompt": "What is 25 percent of 160? Answer:",
+      "expected_regex": "\\b40\\b",
+      "forbidden_regex": "^\\s*(?:25|32|45|50|64|400|4000|0\\.4|0\\.25)\\b",
+      "notes": "0.25 * 160 = 40; forbidden_regex anchored to start."
+    },
+    {
+      "id": "A17",
+      "category": "arithmetic",
+      "prompt": "If 72 apples are packed equally into 9 boxes, how many apples are in each box? Answer:",
+      "expected_regex": "\\b8\\s+apples?\\b",
+      "forbidden_regex": "\\b8\\s+boxes?\\b",
+      "notes": "72 / 9 = 8 apples; rejects wrong entity/unit right after 8."
+    },
+    {
+      "id": "A18",
+      "category": "arithmetic",
+      "prompt": "Convert 4.2 kilometers to meters. Answer:",
+      "expected_regex": "\\b4,?200\\s*(?:meters?|m)\\b",
+      "forbidden_regex": "\\b4,?200\\s*(?:kilometers?|km)\\b",
+      "notes": "4.2 km = 4200 meters; rejects km unit error right after 4200."
+    },
+    {
+      "id": "A19",
+      "category": "arithmetic",
+      "prompt": "A movie starts at 2:00 PM and lasts 3 hours and 30 minutes. What time does it end? Answer:",
+      "expected_regex": "\\b(?:5:30\\s*PM|17:30)\\b",
+      "forbidden_regex": "\\b5:30\\s*AM\\b",
+      "notes": "2:00 PM + 3h30m = 5:30 PM (or 17:30); rejects AM error."
+    },
+    {
+      "id": "A20",
+      "category": "arithmetic",
+      "prompt": "What is (15 + 5) * 4 - 10? Answer:",
+      "expected_regex": "\\b70\\b",
+      "forbidden_regex": "^\\s*(?:25|35|60|80|90|50)\\b",
+      "notes": "(15 + 5) * 4 - 10 = 20 * 4 - 10 = 70; rejects leading precedence mistake (25)."
+    },
+    {
+      "id": "C11",
+      "category": "code",
+      "prompt": "In Python, the keyword used to define a class is",
+      "expected_regex": "\\bclass\\b",
+      "forbidden_regex": "^\\s*(?:struct|type|def|object|interface)\\b",
+      "notes": "Python class definition keyword; forbidden_regex anchored to start."
+    },
+    {
+      "id": "C12",
+      "category": "code",
+      "prompt": "def multiply(a, b):\n    return",
+      "expected_regex": "^\\s*(?:a\\s*\\*\\s*b|b\\s*\\*\\s*a)\\b",
+      "notes": "Canonical Python multiplication body."
+    },
+    {
+      "id": "C13",
+      "category": "code",
+      "prompt": "In Python, the built-in function that returns the largest item in a list of numbers is",
+      "expected_regex": "\\bmax(?:\\(\\))?\\b",
+      "forbidden_regex": "^\\s*(?:min|maximum|largest|top|sum)\\b",
+      "notes": "Python max() built-in; forbidden_regex anchored to start."
+    },
+    {
+      "id": "C14",
+      "category": "code",
+      "prompt": "def is_positive(x):\n    return x",
+      "expected_regex": "^\\s*>\\s*0\\b",
+      "forbidden_regex": "^\\s*(?:<|<=|==)\\s*0\\b",
+      "notes": "Positive number check."
+    },
+    {
+      "id": "C15",
+      "category": "code",
+      "prompt": "In Python, the keyword used to exit a loop immediately is",
+      "expected_regex": "\\bbreak\\b",
+      "forbidden_regex": "^\\s*(?:continue|exit|stop|end|return)\\b",
+      "notes": "Python loop termination keyword; forbidden_regex anchored to start."
+    },
+    {
+      "id": "C16",
+      "category": "code",
+      "prompt": "def is_odd(n):\n    return n % 2 !=",
+      "expected_regex": "^\\s*0\\b",
+      "forbidden_regex": "^\\s*1\\b",
+      "notes": "Oddness check via modulo 2 inequality."
+    },
+    {
+      "id": "C17",
+      "category": "code",
+      "prompt": "def cube(x):\n    return",
+      "expected_regex": "^\\s*(?:x\\s*(?:\\*\\*\\s*3|\\*\\s*x\\s*\\*\\s*x)\\b|pow\\(\\s*x\\s*,\\s*3\\s*\\))",
+      "notes": "Matches x ** 3, x * x * x, or pow(x, 3)."
+    },
+    {
+      "id": "C18",
+      "category": "code",
+      "prompt": "def double(x):\n    return",
+      "expected_regex": "^\\s*(?:x\\s*\\*\\s*2|2\\s*\\*\\s*x|x\\s*\\+\\s*x)\\b",
+      "notes": "Matches x * 2, 2 * x, or x + x."
+    },
+    {
+      "id": "C19",
+      "category": "code",
+      "prompt": "def subtract(a, b):\n    return",
+      "expected_regex": "^\\s*a\\s*-\\s*b\\b",
+      "forbidden_regex": "^\\s*b\\s*-\\s*a\\b",
+      "notes": "Canonical Python subtraction body; rejects reversed operands at start."
+    },
+    {
+      "id": "C20",
+      "category": "code",
+      "prompt": "def min_of_two(a, b):\n    return",
+      "expected_regex": "^\\s*(?:min\\(\\s*(?:a\\s*,\\s*b|b\\s*,\\s*a)\\s*\\)|a\\s+if\\s+a\\s*<=?\\s*b\\s+else\\s+b|b\\s+if\\s+b\\s*<=?\\s*a\\s+else\\s+a|a\\s+if\\s+b\\s*>=?\\s*a\\s+else\\s+b|b\\s+if\\s+a\\s*>=?\\s*b\\s+else\\s+a)",
+      "notes": "Matches min(a, b), min(b, a), or equivalent conditional expression."
+    }
+  ]
+}
