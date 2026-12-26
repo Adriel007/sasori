@@ -12,7 +12,7 @@ At equal or smaller GGUF size, on three unseen corpora (Java code, legal bills, 
 
 | against | perplexity | prefill | decode |
 |---|---|---|---|
-| `IQ2_S` | 12.2% to 22.7% lower | 1.26× to 1.44× faster | 1.26× to 1.44× faster |
+| `IQ2_S` | 12.2% to 22.7% lower | 1.43× to 1.44× faster | 1.26× to 1.30× faster |
 | `Q2_K` | 10.1% to 17.8% lower | 1.87× to 2.09× faster | 0.99× to 1.03× (parity) |
 
 What it does not win: uniform 2.125-bpw `TCQ64-P` trails the larger `IQ2_XS` on source code
@@ -33,7 +33,8 @@ The patch also carries the CAN kernel fixes described in Appendix B of the paper
 **Tests.** `test-sasori-v3` and `test-sasori-v2_4` compare floating-point outputs with tight tolerances
 and were developed on AVX-512. On an AVX2-only laptop (i5-1334U) the patch builds, the integer
 error is 0, but both tests **fail** on floating-point differences up to about 1e-4.
-Speeds in the paper are AVX-512 speeds; AVX2 speed was not measured.
+Speeds in the paper are AVX-512 speeds (`pp512` / `tg128`). **On AVX2 it is slow:** one informal run of
+`mix242-compact` on the same laptop (4 threads) generated at about 1.7 tokens/s.
 
 ## Contents
 
@@ -46,7 +47,8 @@ Speeds in the paper are AVX-512 speeds; AVX2 speed was not measured.
 
 The scripts are published as they ran. They use absolute paths of the original VM; run
 `python3 relocate.py /path/to/work` first. They expect model files that are not in this repository.
-**The v3.0 GGUF weights are not published yet.**
+GGUF weights (mix242 and mix292):
+[FardoX/Qwen2.5-1.5B-Sasori-v3-CPU-GGUF](https://huggingface.co/FardoX/Qwen2.5-1.5B-Sasori-v3-CPU-GGUF).
 
 Corpora are not redistributed: `eval/build_blind_splits_v3.py` and `build_blind_splits_v24.py`
 fetch them from the Hugging Face datasets server.

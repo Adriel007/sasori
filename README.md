@@ -9,7 +9,7 @@ with **CAN**, an additive code decoded by table lookups, and ships a `llama.cpp`
 **Qwen3.8-27B in 7.0 GB** (2.05 bits/weight counted over the whole file) keeping **98.6 % of the bf16 GSM8K score**,
 decoding at **1.77× the speed of Q4_0** on a 4-vCPU CPU, with no GPU.
 
-> **New (26 Dec 2026): [Sasori v3.0](v3/)**, trellis-coded mixed-precision quantization for fast CPU inference ([paper](https://doi.org/10.5281/zenodo.25668999)). Research release measured on `Qwen2.5-1.5B`; weights not published yet.
+> **New (26 Dec 2026): [Sasori v3.0](v3/)**, trellis-coded mixed-precision quantization for fast CPU inference ([paper](https://doi.org/10.5281/zenodo.25668999)). Research release measured on `Qwen2.5-1.5B`; [GGUF weights](https://huggingface.co/FardoX/Qwen2.5-1.5B-Sasori-v3-CPU-GGUF). Fast on AVX-512 only.
 
 > **Status (1 Dec 2026).** CAN is the current format. The ternary `TQ{K}P` format that this repo shipped in July
 > (and that the Python package in `src/` still implements) is kept below as the [legacy line](#legacy-line-ternary-tqkp-july-2026).
