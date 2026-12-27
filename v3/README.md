@@ -31,8 +31,8 @@ cmake --build build -j --target llama-cli llama-bench llama-perplexity llama-qua
 The patch also carries the CAN kernel fixes described in Appendix B of the paper.
 
 **Tests.** `test-sasori-v3` and `test-sasori-v2_4` compare floating-point outputs with tight tolerances
-and were developed on AVX-512. On an AVX2-only desktop (i5-10400F) the patch builds, the integer
-error is 0, but both tests **fail** on floating-point differences up to about 1e-4.
+and were developed on AVX-512. On an AVX2-only desktop (i5-10400F) the patch builds, but
+both tests **fail** on floating-point differences up to about 1e-4.
 Speeds in the paper are AVX-512 speeds (`pp512` / `tg128`). **On AVX2 it is slow:** one informal run of
 `mix242-compact` on the same desktop (4 threads) generated at about 1.7 tokens/s.
 
