@@ -52,5 +52,3 @@ GGUF weights (mix242 and mix292):
 
 Corpora are not redistributed: `eval/build_blind_splits_v3.py` and `build_blind_splits_v24.py`
 fetch them from the Hugging Face datasets server.
-
-AI coding and writing assistants were used, as disclosed in the paper.
